@@ -27,6 +27,7 @@ it is pinned.
 import math
 import random
 import time
+from collections import defaultdict
 from typing import Callable
 
 from engine.board import (
@@ -286,7 +287,11 @@ class SearchInfo:
         self.tt: TTable = {} if tt is None else tt
         self.generation: int = generation
         self.killers: list[list[MoveTuple]] = [[] for _ in range(64)]
-        self.history: dict[tuple[int, int, int, int], int] = {}
+        # defaultdict(int) so the get-or-zero increments below are a plain
+        # `d[k] += 1`/`+= depth*depth`, skipping the bound-method `.get` call on
+        # a path that runs at nearly every node. Reads stay `.get()` — indexing a
+        # defaultdict would insert a spurious zero entry.
+        self.history: dict[tuple[int, int, int, int], int] = defaultdict(int)
         self.rep_counts: dict[int, int] = rep_counts
         self.aborted: bool = False
 
@@ -411,9 +416,9 @@ def search_position(
 
     # Seed repetition detection with the real game history so the engine
     # recognizes (and can aim for or avoid) threefold repetitions
-    rep_counts: dict[int, int] = {}
+    rep_counts: dict[int, int] = defaultdict(int)
     for key in getattr(gs, 'zobrist_history', [gs.zobrist_key]):
-        rep_counts[key] = rep_counts.get(key, 0) + 1
+        rep_counts[key] += 1
 
     global _search_generation
     _search_generation += 1
@@ -476,7 +481,7 @@ def search_position(
             # score calms the search back down.
             panic = (prev_score is not None
                      and score < prev_score - PANIC_SCORE_DROP
-                     and abs(score) < MATE_THRESHOLD)
+                     and -MATE_THRESHOLD < score < MATE_THRESHOLD)
             info.time_limit = hard if panic else time_limit
             prev_score = score
 
@@ -490,7 +495,7 @@ def search_position(
             break
 
         # A forced mate found: deeper search cannot improve it
-        if abs(best_score) >= MATE_THRESHOLD:
+        if best_score >= MATE_THRESHOLD or best_score <= -MATE_THRESHOLD:
             break
 
     global last_search_nodes
@@ -541,7 +546,7 @@ def _search_root(
     for move in root_moves:
         undo = gs.make_ai_move(move)
         child_key = gs.zobrist_key
-        info.rep_counts[child_key] = info.rep_counts.get(child_key, 0) + 1
+        info.rep_counts[child_key] += 1
         try:
             # Principal variation search at the root: only the first move (the
             # previous iteration's best, thanks to the pre-ordering) gets the
@@ -621,7 +626,8 @@ def _aspiration_search(
         (best_score, best_move) from the side to move's perspective.
     """
     full = (-CHECKMATE_SCORE, CHECKMATE_SCORE)
-    if depth < ASPIRATION_MIN_DEPTH or abs(prev_score) >= MATE_THRESHOLD:
+    if (depth < ASPIRATION_MIN_DEPTH
+            or prev_score >= MATE_THRESHOLD or prev_score <= -MATE_THRESHOLD):
         return _search_root(gs, root_moves, depth, info, *full)
 
     window = ASPIRATION_DELTA
@@ -822,7 +828,7 @@ def _negamax(
     # only rises during the loop, so the in-loop comparison only gets stricter.
     futility_score: int | None = None
     if (static_eval is not None and depth <= FUTILITY_MAX_DEPTH
-            and abs(alpha) < MATE_THRESHOLD):
+            and -MATE_THRESHOLD < alpha < MATE_THRESHOLD):
         futility_score = static_eval + FUTILITY_MARGIN[depth]
 
     original_alpha = alpha
@@ -848,7 +854,7 @@ def _negamax(
             gs.unmake_ai_move(move, undo)
             continue
         child_key = gs.zobrist_key
-        info.rep_counts[child_key] = info.rep_counts.get(child_key, 0) + 1
+        info.rep_counts[child_key] += 1
         try:
             # Principal variation search: the first move — the TT/ordering
             # favourite — is searched with the full window and becomes the
@@ -914,12 +920,12 @@ def _negamax(
                     killers.insert(0, move)
                     del killers[2:]
                 hist_key = (move[0], move[1], move[2], move[3])
-                info.history[hist_key] = info.history.get(hist_key, 0) + depth * depth
+                info.history[hist_key] += depth * depth
             break
 
     # Store in the transposition table (mate scores excluded: they are
     # ply-relative and would corrupt entries reached at different plies)
-    if abs(best_score) < MATE_THRESHOLD:
+    if -MATE_THRESHOLD < best_score < MATE_THRESHOLD:
         if best_score <= original_alpha:
             flag = TT_UPPER
         elif best_score >= beta:
@@ -1026,7 +1032,7 @@ def _quiescence(gs: GameState, alpha: int, beta: int, ply: int, info: SearchInfo
         # types >= 3), whose +queen swing the margin does not account for, and
         # never in a mate-score window, where material arithmetic means
         # nothing.
-        if not in_check and move[4] < 3 and abs(alpha) < MATE_THRESHOLD:
+        if not in_check and move[4] < 3 and -MATE_THRESHOLD < alpha < MATE_THRESHOLD:
             # En passant is the one capture whose victim is not on the
             # target square; every other move[4] < 3 capture's is.
             victim = PIECE_VALUES[WP] if move[4] == 2 \
@@ -1047,7 +1053,7 @@ def _quiescence(gs: GameState, alpha: int, beta: int, ply: int, info: SearchInfo
             # Store the fail-high as a depth-0 lower bound (stage G), under
             # the same replacement rule as the main search: never displace a
             # deeper entry from the current generation.
-            if abs(beta) < MATE_THRESHOLD:
+            if -MATE_THRESHOLD < beta < MATE_THRESHOLD:
                 existing = info.tt.get(key)
                 if (existing is None or existing[4] != info.generation
                         or existing[0] <= 0):
@@ -1060,7 +1066,7 @@ def _quiescence(gs: GameState, alpha: int, beta: int, ply: int, info: SearchInfo
     # Store the settled result (stage G): an exact score if some capture
     # raised alpha, otherwise an upper bound. Mate scores stay out of the
     # table (ply-relative), matching the main search.
-    if abs(alpha) < MATE_THRESHOLD:
+    if -MATE_THRESHOLD < alpha < MATE_THRESHOLD:
         flag = TT_EXACT if alpha > original_alpha else TT_UPPER
         existing = info.tt.get(key)
         if (existing is None or existing[4] != info.generation
