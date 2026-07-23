@@ -83,17 +83,28 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
                     if valid_square == (check_row, check_col):
                         break
 
-            # Remove moves that don't block the check, capture the checker, or move the king
+            # Remove moves that don't block the check, capture the checker, or move the king.
+            # En passant is the exception: the captured pawn sits beside the landing square,
+            # not on it, so when a just-double-pushed pawn gives check the capture that removes
+            # it lands "behind" the checker (not in valid_squares) yet still resolves the check.
+            # The captured pawn is on (start_row, end_col); spare the move when that is the checker.
             for i in range(len(moves) - 1, -1, -1):
                 if for_ai:
-                    start_row, start_col, end_row, end_col, _ = moves[i]
-                    if PIECE_TYPE[gs.board[start_row][start_col]] != KING:
-                        if (end_row, end_col) not in valid_squares:
-                            del moves[i]
+                    start_row, start_col, end_row, end_col, move_type = moves[i]
+                    if PIECE_TYPE[gs.board[start_row][start_col]] == KING:
+                        continue
+                    if move_type == 2 and (start_row, end_col) == (check_row, check_col):
+                        continue
+                    if (end_row, end_col) not in valid_squares:
+                        del moves[i]
                 else:
-                    if PIECE_TYPE[moves[i].piece_moved] != KING:
-                        if (moves[i].end_row, moves[i].end_col) not in valid_squares:
-                            del moves[i]
+                    move = moves[i]
+                    if PIECE_TYPE[move.piece_moved] == KING:
+                        continue
+                    if move.move_type == Move.EN_PASSANT and (move.start_row, move.end_col) == (check_row, check_col):
+                        continue
+                    if (move.end_row, move.end_col) not in valid_squares:
+                        del moves[i]
         else:  # Double check -> King is strictly forced to move
             _king_moves(gs, king_row, king_col, moves, for_ai=for_ai)
     else:

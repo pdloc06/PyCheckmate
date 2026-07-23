@@ -86,6 +86,28 @@ def test_en_passant_horizontal_pin_bug(custom_gs):
     assert en_passant_move not in valid_moves
 
 
+def test_en_passant_capture_resolves_a_check():
+    """
+    Regression: a pawn that gives check by double-pushing can be captured en
+    passant, and that capture is a legal check evasion even though it lands
+    *behind* the checker rather than on its square. The check-evasion filter
+    keys on the destination square, so it used to delete this move — leaving the
+    engine unable to see (or replay) the only capture out of check. In a real
+    Lichess game that desynced the engine's board and it then played an illegal
+    move and lost. Cover both move pipelines (UI Move objects and AI tuples).
+
+    Position: White pawn on h4 has just gone h2-h4+, checking the Black king on
+    g5; Black's g4 pawn must be allowed to take en passant onto h3.
+    """
+    gs = GameState.from_fen('8/3p4/R1b5/2P2pkp/2B2npP/4K3/2P3P1/8 b - h3 0 37')
+
+    ui_moves = generate_legal(gs)
+    assert Move.en_passant((4, 6), (5, 7), gs.board) in ui_moves
+
+    ai_moves = generate_legal(gs, for_ai=True)
+    assert (4, 6, 5, 7, 2) in ai_moves  # (start g4, end h3, type 2 = en passant)
+
+
 def test_queenside_castling_with_b1_attacked(custom_gs):
     """
     Edge Case: Castling queenside is valid even if the b1/b8 square is attacked,
