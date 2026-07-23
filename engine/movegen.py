@@ -20,9 +20,9 @@ There are two shapes of output, and the caller picks with `for_ai`:
 """
 from engine.board import (
     ALL_DIRECTIONS, BISHOP, BK, BP, BR,
-    DIAGONAL_DIRECTIONS, EMPTY, GameState, KING, KNIGHT, KNIGHT_DELTAS, Move,
+    DIAGONAL_DIRECTIONS, EMPTY, GameState, KING, KNIGHT, Move,
     ORTHOGONAL_DIRECTIONS, PAWN, PIECE_TYPE, QUEEN, ROOK,
-    WK, WP, WR,
+    WK, WP, WR, _KNIGHT_ATTACKS, _SLIDE_RAYS,
 )
 
 # Type alias for the lightweight move format the search expands
@@ -297,35 +297,31 @@ def _sliding_moves(
 
     board = gs.board
     enemy_lo, enemy_hi = (BP, BK) if gs.white_to_move else (WP, WK)
+    rays = _SLIDE_RAYS[row][col]
 
     for d in directions:
         # Skip whole rays early when pinned off-axis (saves the inner loop)
         if piece_pinned and pin_direction != (d[0], d[1]) and pin_direction != (-d[0], -d[1]):
             continue
 
-        end_row = row
-        end_col = col
-        while True:
-            end_row += d[0]
-            end_col += d[1]
-            if 0 <= end_row < 8 and 0 <= end_col < 8:
-                end_piece = board[end_row][end_col]
-                if end_piece == EMPTY:
-                    # Quiet slide: skip the append for captures-only
-                    # callers but keep walking the ray toward a capture
-                    if not captures_only:
-                        if for_ai:
-                            possible_moves.append((row, col, end_row, end_col, 0))
-                        else:
-                            possible_moves.append(Move.normal((row, col), (end_row, end_col), board))
-                elif enemy_lo <= end_piece <= enemy_hi:
+        # Precomputed ray for this direction (see board._SLIDE_RAYS): the
+        # squares and their order are exactly what the outward walk produced.
+        for end_row, end_col in rays[d]:
+            end_piece = board[end_row][end_col]
+            if end_piece == EMPTY:
+                # Quiet slide: skip the append for captures-only
+                # callers but keep walking the ray toward a capture
+                if not captures_only:
                     if for_ai:
                         possible_moves.append((row, col, end_row, end_col, 0))
                     else:
                         possible_moves.append(Move.normal((row, col), (end_row, end_col), board))
-                    break
+            elif enemy_lo <= end_piece <= enemy_hi:
+                if for_ai:
+                    possible_moves.append((row, col, end_row, end_col, 0))
                 else:
-                    break
+                    possible_moves.append(Move.normal((row, col), (end_row, end_col), board))
+                break
             else:
                 break
 
@@ -341,16 +337,13 @@ def _knight_moves(
     board = gs.board
     enemy_lo, enemy_hi = (BP, BK) if gs.white_to_move else (WP, WK)
 
-    for move in KNIGHT_DELTAS:
-        end_row = row + move[0]
-        end_col = col + move[1]
-        if 0 <= end_row < 8 and 0 <= end_col < 8:
-            end_piece = board[end_row][end_col]
-            if (enemy_lo <= end_piece <= enemy_hi) or (end_piece == EMPTY and not captures_only):
-                if for_ai:
-                    possible_moves.append((row, col, end_row, end_col, 0))
-                else:
-                    possible_moves.append(Move.normal((row, col), (end_row, end_col), board))
+    for end_row, end_col in _KNIGHT_ATTACKS[row][col]:
+        end_piece = board[end_row][end_col]
+        if (enemy_lo <= end_piece <= enemy_hi) or (end_piece == EMPTY and not captures_only):
+            if for_ai:
+                possible_moves.append((row, col, end_row, end_col, 0))
+            else:
+                possible_moves.append(Move.normal((row, col), (end_row, end_col), board))
 
 def _king_moves(
         gs: GameState, row: int, col: int, possible_moves: list,
