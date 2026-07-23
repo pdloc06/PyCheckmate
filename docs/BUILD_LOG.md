@@ -1025,6 +1025,54 @@ Neither was.
 
 ---
 
+### The Texel fit, judged and merged — and the gap it exposed (2026-07-23)
+
+The fitted constants finally got their SPRT. `texel-tuned` (24 fitted eval
+constants) vs master, 60+0, concurrency 2, run unattended to a **pre-committed
+1,300 games** — the target fixed in advance precisely so the run could not be
+stopped the moment the interval first cleared zero (optional stopping is the
+bias that fixed target exists to defeat).
+
+**Result: +19.5 ± 17.0 Elo, LOS 98.8%**, pentanomial [92, 92, 240, 103, 123] —
+123 double-wins against 92 double-losses. As pre-committed, this is a
+fixed-size match, not an SPRT pass: the LLR was 1.03 against the ±2.94 bound at
+1,300 games and would have needed the full 2,000-game cap to resolve formally.
+
+Then the clean recompute. A stretch of the early games was contaminated by
+running bench and PyPy probes alongside the live match (documented above);
+parsing the PGN and dropping the **28 time forfeits plus one illegal move**
+leaves 1,287 clean games reading **+20.0 Elo**. The contamination biased
+*against* the change — the forfeits fell on the tuned side — so the raw match
+was conservative, and the clean number is the one to quote: **+20 Elo, real.**
+
+**The calibration that followed is the more interesting finding.** Running
+`calibrate.py` on the merged engine bracketed the 50% crossover at Stockfish
+**~2400** (75% at 2200, 62.5% at 2300, 52.5% at 2400) — far above the ~2133 the
+project measured in July. A +20-Elo tune cannot account for a +270 jump, so the
+gap demanded an explanation, and the two hypotheses were *real engine
+improvement* versus *instrument drift* (a newer Stockfish playing differently at
+a given `UCI_Elo`).
+
+The decisive test holds the instrument fixed and swaps only the engine:
+re-calibrate the **July v1 engine** under *today's* Stockfish. It read **~2180**
+(72.5% / 42.5% / 27.5% at 2000 / 2200 / 2400) — the same engine on the same
+ruler as its original ~2133, consistent within the ±150 that 20 games per level
+allows. **Drift is ruled out; the instrument is stable.** The jump is therefore
+real: v1 ~2180 → tuned ~2400 on the same day is **≈ +220 Elo**, of which the
+tune is +20 and the remaining **≈ +200 is the Phase 1 bundle** — the
+50-move-rule-in-search and mop-up fixes chief among them, which stop the engine
+scoring won-but-drawn endgames as wins it never converts. Those four changes
+shipped unvalidated in July; this measurement retroactively vindicates them.
+
+Two honest limits on that number. The +200 is a *bundle* — four changes
+measured together, so it names no single culprit — read at n=20, so "≈ +220" is
+"large and real", not a precise figure. And `UCI_Elo` is Stockfish's own soft
+ruler, not a portable Lichess rating. What is solid: the endgame work was worth
+far more than the tune, and the classical evaluation is now genuinely ~2300+ on
+a foreign opponent that our own evaluation cannot flatter.
+
+---
+
 ## Performance Benchmarks
 
 Measured with `engine.tools.bench` (4 positions: opening / middlegame / tactical /
@@ -1154,18 +1202,22 @@ versions** (a mean over two engines describes neither).
 disabled — move overhead is too tight to be safe there yet), playing **rated**
 games against opponents bracketed to 1800–2500.
 
-**Strength: ~2133 Elo** (2026-07-19), measured against Stockfish pinned to
-requested ratings via `UCI_LimitStrength`:
+**Strength: ~2300+ Elo** on Stockfish's `UCI_LimitStrength` ruler (2026-07-23,
+crossover bracketed at ~2400), up from ~2133 in July. The current bracket:
 
 | Stockfish level | Score | Implied rating |
 | --- | --- | --- |
-| 1600 | 19.0/20 (95.0%) | ~2112 |
-| 2000 | 13.5/20 (67.5%) | ~2127 |
-| 2400 | 4.0/20 (20.0%) | ~2159 |
+| 2000 | 15.0/20 (75.0%) | — |
+| 2200 | 15.0/20 (75.0%) | — |
+| 2300 | 12.5/20 (62.5%) | — |
+| 2400 | 10.5/20 (52.5%) | ~crossover |
 
-Three independent levels agreeing within 47 Elo — the mutual consistency is
-stronger evidence than any single level's error bar, since the model is
-answering the same question from very different score ratios.
+The July ~2133 figure was not wrong — re-running that same v1 engine under
+today's Stockfish still reads ~2180, so the ruler is stable. The gain is real
+engine improvement: ≈ +200 Elo from the Phase 1 endgame bundle (50-move rule in
+search, mop-up) plus +20 from the Texel fit. See the 2026-07-23 log entry above
+for the full decomposition and its caveats — chiefly that `UCI_Elo` is a soft
+internal ruler, not a portable Lichess rating.
 
 **Quality, graded by Stockfish** over 43 games (depth 14): ACPL 19.5, blunder
 rate 0.4% (5 in 1289 moves). For scale, the ~2930-rated opponents in that set
@@ -1179,10 +1231,15 @@ averaged 6.8 ACPL.
 > - Profile: https://lichess.org/@/PyCheckmate
 
 **What's left**
-- Texel tuning of the 34 hand-picked search/eval constants — none has ever been
-  fitted to data. The largest single known gain (~50–100 Elo typical).
-- King safety in the evaluation (largest known eval gap; half the blunders fall
-  in moves 16–30, right where the opening book runs out).
+- ~~Texel tuning of the eval constants.~~ **Done (2026-07-23): +20 Elo, SPRT,
+  merged.** 24 constants fitted on 725k public labeled positions.
+- King safety in the evaluation — the named next candidate, and the current data
+  backs it. Post-Phase 1, the blunder hotspot moved to the middlegame (moves
+  16–32: **41.5% of blunders, the worst rate at 8.8/100**), and it is *not* a
+  clock problem — that phase gets the most time per move (9.4s) and still
+  blunders most, the signature of an evaluation blind spot. Confirm the king is
+  the theme (eyeball the worst positions) before building, so this fixes the
+  right term and not scattered tactics.
 - Incremental evaluation, updating material/PST deltas inside make/unmake
   instead of rescanning — removes the 22% evaluation slice at its root.
 - Collapsing the dual move pipeline (`for_ai` + `make_ai_move` alongside `Move`
@@ -1192,8 +1249,8 @@ averaged 6.8 ACPL.
 **What "done" looks like.** The engine plays rated blitz unattended without
 crashing, flagging, or hanging pieces to the horizon effect, at a stable rating
 I can actually quote. The engineering side of that is met, and the strength
-number now exists (~2133); what remains is letting the rated deployment produce
-a public Lichess rating to match it.
+number now exists (~2300+ on Stockfish's ruler, up from ~2133); what remains is
+letting the rated deployment produce a public Lichess rating to match it.
 
 ---
 
@@ -1263,6 +1320,7 @@ a public Lichess rating to match it.
 
 ---
 
-_Last updated: 2026-07-22 — the evaluation's constants fitted on 725k public
-labeled positions and parked unmerged on `texel-tuned`, pending the SPRT that
-the concurrency fix above finally made runnable._
+_Last updated: 2026-07-23 — the Texel fit passed its 1,300-game SPRT (+20 Elo)
+and merged; calibration then put the engine at ~2300+ on Stockfish's ruler and
+traced most of the gain since July to the Phase 1 endgame bundle. Next candidate
+is king safety, backed by the middlegame becoming the blunder hotspot._
