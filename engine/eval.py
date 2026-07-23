@@ -170,7 +170,9 @@ KING_SHIELD_BONUS = 20
 # hurt far more than the same attackers scattered — which is exactly the blind
 # spot the game record exposed (the engine grabbed pawns while an enemy
 # queen+minor+rook assembled). Squared, not linear, because a mating attack is
-# a threshold phenomenon, not a sum of independent threats. Texel-fittable.
+# a threshold phenomenon, not a sum of independent threats. Texel-fitted to 7
+# (`tune.py --only KING_ATTACKER_WEIGHT`), which improved held-out error — the
+# data wanted a stronger weight than the hand-set 3 it started from.
 #
 # ponytail: `_king_zone_attack_count` costs ~17% NPS on a queens-on bench (it
 # was ~34% when first written as eight per-square `is_square_attacked` calls;
@@ -180,7 +182,7 @@ KING_SHIELD_BONUS = 20
 # free but is a rewrite this project is not doing. If an SPRT still blames the
 # NPS, encode squares as ints to drop the per-step tuple allocation before
 # touching the metric itself.
-KING_ATTACKER_WEIGHT = 3
+KING_ATTACKER_WEIGHT = 7
 
 # --- Mop-up: converting a won pawnless endgame ---------------------------
 # Material plus piece-square tables is *flat* in K+Q vs K: every queen move
