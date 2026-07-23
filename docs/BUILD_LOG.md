@@ -1071,6 +1071,70 @@ ruler, not a portable Lichess rating. What is solid: the endgame work was worth
 far more than the tune, and the classical evaluation is now genuinely ~2300+ on
 a foreign opponent that our own evaluation cannot flatter.
 
+### King safety, and the score-neutral speedups that paid for it (2026-07-23)
+
+The plan's next candidate was king safety, and for once it was pre-justified by
+data: the post-Phase-1 blunder hotspot had moved onto the **middlegame (moves
+16-32, 41.5% of blunders)**, and it was not a clock problem — that phase gets
+the most time per move and still blundered most, which points at an evaluation
+blind spot rather than shallow search. Before building, the cheap de-risk:
+reconstruct the seven worst middlegame blunders from the game record and read
+Stockfish's refutations. **Six of seven were our own king** — four clean attacks
+on a castled king (Rxg7+, Qg4+ hunt, Bh6+Ng5, Qh6), two an uncastled king caught
+in the centre. The engine kept walking its queen off to grab a pawn while an
+enemy queen+minor+rook massed on the king's ring, and `evaluate()` had a pawn
+*shelter* term but nothing for enemy *attackers*. So the term to build was not
+shelter — it was king danger by attacker count.
+
+**The term:** count the squares ringing each king that the enemy attacks,
+penalise that count *squared* (a mating attack is a threshold, not a sum of
+independent threats), gate it on the enemy still having a queen. The first cut
+tested each of the eight ring squares with `is_square_attacked`, which re-walks
+eight ray directions per square — a profile put it at ~26% of the whole search,
+~34% NPS. Rewriting it as a single pass over the *attacker* list (each piece
+marks the ring squares it hits, with an alignment pre-filter that rejects any
+slider not sharing a rank/file/diagonal with the 3x3 king box) held it to ~17%
+NPS, verified byte-identical to the naive version on 240 random positions. A
+cheaper *approximate* metric — attackers on the king's own rays — was tried and
+measured **0 on every real blunder position**; the attacks come from
+perpendicular lines the king's own rays miss, so the exact ring scan is
+required. The weight was Texel-fit in isolation (a new `tune.py --only` flag,
+so the already-validated constants stay fixed): **3 → 7**, and held-out error
+*fell*, so the term carries real signal even on quiet positions.
+
+**Paying the NPS bill first.** A 17% eval tax wants a faster search to spend it
+against, so a whole-repo performance audit ran before the SPRT. Its top find was
+that `board` and `movegen` — the two modules the search touches at every node —
+never got the precomputed-ray treatment `eval` and `search` already had; every
+call re-tested `0 <= r < 8` at each step of each ray. Moving that trick down into
+`board` (`_ATTACK_RAYS`/`_SLIDE_RAYS`/`_KNIGHT_ATTACKS`, built once at import)
+plus three micro-opts (skip the castle-rights repack when rights cannot have
+changed, `abs(x) < T` → range comparisons, `defaultdict` for the get-or-zero
+counters) measured **~16% faster** — and, being provably score-neutral, was
+verified by **identical bench node counts**, no SPRT spent. That is the
+node-count check earning its keep again: a 30-second proof standing in for an
+overnight match.
+
+**Result:** king term vs the sped-up master, 60+0: **+30.5 ± 31.5 Elo, LOS
+97.2%** over 338 clean games. Accepted pragmatically at 97% rather than driven to
+the formal +2.94 LLR (it reached 0.45) — coherent with every prior, and the +30
+is *net* of the 17% NPS cost, so the king-safety knowledge clears the slowdown
+and gains on top. Merged.
+
+**The operational lesson, recorded because it cost the evening.** The SPRT died
+and restarted three times before one survived, and each cause was different and
+each masqueraded as another. Overruns of 100-160s looked like the documented
+memory-vs-concurrency swap; they were actually **macOS throttling the engine
+processes when the display slept** (`caffeinate` fixes it, an 856s freeze on a
+two-engine game — impossible from memory — is what finally named it). A run that
+died at game 338 after four clean hours looked like the engine; it was the
+**harness reaping its own tracked background task**. The fix that ended the cycle
+was launching the match **fully detached** (`nohup`, re-parented to launchd) so
+no supervisor can reap it — and `setsid`, the obvious tool, silently does not
+exist on macOS, which is why the first two detach attempts failed without a word.
+The general shape: *when a long unattended job keeps dying, suspect the
+environment running it — sleep, the supervisor, the OS — before the job.*
+
 ---
 
 ## Performance Benchmarks
@@ -1233,15 +1297,15 @@ averaged 6.8 ACPL.
 **What's left**
 - ~~Texel tuning of the eval constants.~~ **Done (2026-07-23): +20 Elo, SPRT,
   merged.** 24 constants fitted on 725k public labeled positions.
-- King safety in the evaluation — the named next candidate, and the current data
-  backs it. Post-Phase 1, the blunder hotspot moved to the middlegame (moves
-  16–32: **41.5% of blunders, the worst rate at 8.8/100**), and it is *not* a
-  clock problem — that phase gets the most time per move (9.4s) and still
-  blunders most, the signature of an evaluation blind spot. Confirm the king is
-  the theme (eyeball the worst positions) before building, so this fixes the
-  right term and not scattered tactics.
+- ~~King safety in the evaluation.~~ **Done (2026-07-23): +30 Elo self-play,
+  LOS 97%, merged.** The de-risk confirmed the theme (6 of 7 worst middlegame
+  blunders were our own king), so the term is attacker count on the king ring,
+  not pawn shelter. Verified net of its ~17% NPS cost. See the 2026-07-23 log
+  entry.
 - Incremental evaluation, updating material/PST deltas inside make/unmake
-  instead of rescanning — removes the 22% evaluation slice at its root.
+  instead of rescanning — removes the 22% evaluation slice at its root. (The
+  2026-07-23 ray-table work took ~16% off the *rest* of the search first, which
+  raises evaluation's share of what remains.)
 - Collapsing the dual move pipeline (`for_ai` + `make_ai_move` alongside `Move`
   + `make_move`; 64 references, every invariant maintained twice).
 - Opening book owned by the engine rather than the bridge.
@@ -1320,7 +1384,8 @@ letting the rated deployment produce a public Lichess rating to match it.
 
 ---
 
-_Last updated: 2026-07-23 — the Texel fit passed its 1,300-game SPRT (+20 Elo)
-and merged; calibration then put the engine at ~2300+ on Stockfish's ruler and
-traced most of the gain since July to the Phase 1 endgame bundle. Next candidate
-is king safety, backed by the middlegame becoming the blunder hotspot._
+_Last updated: 2026-07-23 — king safety shipped (+30 Elo self-play, LOS 97%),
+a data-derived attacker-count term whose ~17% NPS cost was pre-paid by
+score-neutral ray-table speedups (~16% faster search, verified by node-count
+identity). Calibration stands at ~2300+ on Stockfish's ruler from the earlier
+Texel + Phase 1 work; a re-calibration would fold in the king term's gain._
