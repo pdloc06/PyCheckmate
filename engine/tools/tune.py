@@ -403,6 +403,7 @@ def parameters() -> list[Parameter]:
         _scalar('DOUBLED_PAWN_PENALTY', step=4),
         _scalar('ISOLATED_PAWN_PENALTY', step=4),
         _scalar('KING_SHIELD_BONUS', step=4),
+        _scalar('KING_ATTACKER_WEIGHT', step=1),
     ]
     params += [_element('MOBILITY_BONUS', i, step=1) for i in (2, 3, 4, 5)]
     params += [_element('PASSED_PAWN_BONUS', r, step=8) for r in range(1, 7)]
@@ -412,7 +413,8 @@ def parameters() -> list[Parameter]:
 
 def tune(train: tuple[list[GameState], list[float]],
          valid: tuple[list[GameState], list[float]],
-         k: float, max_rounds: int) -> list[tuple[str, int, int]]:
+         k: float, max_rounds: int,
+         only: str | None = None) -> list[tuple[str, int, int]]:
     """
     Coordinate descent over the parameter set.
 
@@ -441,6 +443,13 @@ def tune(train: tuple[list[GameState], list[float]],
         Name, original value and fitted value for every parameter that moved.
     """
     params = parameters()
+    if only is not None:
+        # Fit a single named parameter, holding the rest at their current
+        # (already-validated) values — so a newly added term can be fit without
+        # re-opening constants a previous run already settled.
+        params = [p for p in params if p.name == only]
+        if not params:
+            raise SystemExit(f'--only {only!r} matches no parameter')
     original = {p.name: p.get() for p in params}
     steps = {p.name: p.step for p in params}
 
@@ -506,6 +515,9 @@ def main() -> None:
                              f'file (default {DEFAULT_EPD_LIMIT:,})')
     parser.add_argument('--rounds', type=int, default=12)
     parser.add_argument('--seed', type=int, default=SPLIT_SEED)
+    parser.add_argument('--only', default=None,
+                        help='fit only this named parameter, holding the rest '
+                             'at their current values')
     args = parser.parse_args()
 
     if not os.path.exists(args.epd):
@@ -556,7 +568,7 @@ def main() -> None:
     k = fit_k(*train)
     print(f'fitted K = {k:.2f}')
 
-    changed = tune(train, valid, k, args.rounds)
+    changed = tune(train, valid, k, args.rounds, only=args.only)
     print()
     if not changed:
         print('no parameter moved: the data does not support a fit')
