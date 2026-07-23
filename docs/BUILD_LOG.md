@@ -1137,6 +1137,60 @@ environment running it — sleep, the supervisor, the OS — before the job.*
 
 ---
 
+### An opening book of the engine's own (2026-07-24)
+
+The engine had no opening theory: from the start position it just searched —
+the slowest place to search (the tree is at its widest) and the least rewarding
+(the lines are known theory every strong opponent has *memorised*). A book fixes
+both at once.
+
+`engine/tools/build_book.py` reads the Lichess Elite Database (2400+ rated
+games), replays the first 16 plies of each, and tallies how often each move was
+played *from each position*. Positions are keyed by the **Zobrist key the search
+already maintains**, so the runtime lookup is one dict probe — no new position
+representation, no parsing at play time. Two filters keep it small and sound: a
+position is kept only if ≥ 8 games reached it (`MIN_POS`), and within a kept
+position a move seen < 2 times is dropped as noise (`MIN_MOVE`). 80,000 games →
+291k raw positions → **13,230 kept, 700 KB of JSON**, small enough to commit, so
+the engine ships self-contained. The build runs in 26 s under PyPy.
+
+At runtime (`engine/book.py`, probed by `handle_go` in `uci.py`) a booked
+position returns a move **weighted at random** by how often the corpus played it
+— favouring the mainline while varying our openings so a repeat opponent cannot
+memorise our replies — and does so with **zero search**, banking that clock for
+the middlegame where depth actually changes results. Off-book, `book_move`
+returns `None` and the search runs exactly as before. The probe checks the
+book move is legal in the exact position first, so a stale book can never make
+us forfeit on an illegal `bestmove`.
+
+**What it is not.** It does not make the search or evaluation any stronger — it
+is a lookup table bolted on the front. Its value is clock economy and not
+fumbling known theory (our naive opening eval is weakest exactly where the book
+is strongest), plus unpredictability. And crucially it is **invisible to
+`calibrate.py`**, which forces a random 8-ply opening on every game for variance
+reduction — from those junk positions the elite book never fires. So the book's
+payoff shows only in real start-position games (the bot); calibration measures
+the engine *without* it. That is a property of the instrument, not a defect of
+the book.
+
+**Recalibration (2026-07-24), the reason the book work was paired with it.** A
+fresh bracket confirms the engine sits at **~2300 Elo**, holding the post
+king-safety gains with no regression from the new code path:
+
+| Stockfish level | Score | Implied rating |
+| --- | --- | --- |
+| 2100 | 16.5/20 (82.5%) | ~2369 |
+| 2300 | 10.0/20 (50.0%) | **~2300** (the clean anchor) |
+| 2500 | 9.0/20 (45.0%) | ~2465 |
+
+20 games/level is noisy (the three points span ~165 Elo), but the 2300 level
+landing on *exactly* 50% is the tightest read and pins the estimate at ~2300 —
+consistent with the ~2300+ measured on 2026-07-23. The book contributed nothing
+to these numbers by construction (forced openings); this run's job was to prove
+the engine is unregressed and refresh the stale figure, both of which it did.
+
+---
+
 ## Performance Benchmarks
 
 Measured with `engine.tools.bench` (4 positions: opening / middlegame / tactical /
@@ -1245,10 +1299,10 @@ teaches nothing about any of them), and **never average across engine
 versions** (a mean over two engines describes neither).
 
 **Known limitations.**
-- No opening book of its own (relies on the bridge's polyglot book).
 - No endgame tablebases.
 - Single-threaded search — no SMP.
-- Evaluation has no king-safety term yet.
+- The opening book covers only lines ≥ 8 elite games reached, ≤ 16 plies deep;
+  off that path (fast, against unusual bot openings) it contributes nothing.
 - 34 hand-picked search/evaluation constants, none ever fitted to data.
 - Self-play at a scaled clock is no longer used as a verdict at all; see the
   clock-fidelity trap. The historical caveat below applies to the abandoned
@@ -1308,7 +1362,9 @@ averaged 6.8 ACPL.
   raises evaluation's share of what remains.)
 - Collapsing the dual move pipeline (`for_ai` + `make_ai_move` alongside `Move`
   + `make_move`; 64 references, every invariant maintained twice).
-- Opening book owned by the engine rather than the bridge.
+- ~~Opening book owned by the engine rather than the bridge.~~ **Done
+  (2026-07-24):** `books/book.json`, 13,230 positions from the Lichess Elite
+  Database, Zobrist-keyed, weighted-random. See the 2026-07-24 log entry.
 
 **What "done" looks like.** The engine plays rated blitz unattended without
 crashing, flagging, or hanging pieces to the horizon effect, at a stable rating
@@ -1384,8 +1440,9 @@ letting the rated deployment produce a public Lichess rating to match it.
 
 ---
 
-_Last updated: 2026-07-23 — king safety shipped (+30 Elo self-play, LOS 97%),
-a data-derived attacker-count term whose ~17% NPS cost was pre-paid by
-score-neutral ray-table speedups (~16% faster search, verified by node-count
-identity). Calibration stands at ~2300+ on Stockfish's ruler from the earlier
-Texel + Phase 1 work; a re-calibration would fold in the king term's gain._
+_Last updated: 2026-07-24 — the engine gained an opening book of its own
+(`books/book.json`, 13,230 Zobrist-keyed positions from the Lichess Elite
+Database, weighted-random, zero search in known theory). A fresh calibration
+holds the engine at ~2300 Elo (anchor: exactly 50% vs Stockfish@2300); the book
+is invisible to that instrument by construction — its forced openings never let
+the book fire — so its payoff will show in real games, not the ruler._

@@ -402,9 +402,14 @@ def test_tt_entries_carry_generation_and_age(gs):
 
 def test_uci_go_fills_and_newgame_clears_the_tt():
     """Verify handle_go populates the adapter's game-long table (and that
-    clearing it — what ucinewgame does — leaves the adapter functional)."""
+    clearing it — what ucinewgame does — leaves the adapter functional).
+
+    Uses an off-book middlegame position on purpose: from the start position
+    the opening book answers instantly and no search (hence no TT fill) runs.
+    """
+    fen = 'r2q1rk1/1p1n1ppp/p1pbpn2/8/2BP4/2N1PN2/PP3PPP/R1BQ1RK1 w - - 0 11'
     uci.transposition_table.clear()
-    gs = GameState()
+    gs = GameState.from_fen(fen)
     uci.handle_go(gs, ['depth', '2'])
     assert len(uci.transposition_table) > 0
 

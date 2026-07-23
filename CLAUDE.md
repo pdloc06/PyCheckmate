@@ -26,13 +26,17 @@ PYTHONPATH=. uv run --no-project python -m engine.tools.sf_review  # Grade the r
 PYTHONPATH=. uv run --no-project python -m engine.tools.sf_watch --once      # Drain the analysis backlog
 PYTHONPATH=. uv run --no-project -p pypy3.11 python -m engine.tools.tune     # Texel-fit the eval constants
 PYTHONPATH=. uv run --no-project python -m engine.tools.clock_replay   # Where a clock constant sends time
+PYTHONPATH=. uv run --no-project -p pypy3.11 python -m engine.tools.build_book  # Rebuild books/book.json from a PGN corpus
 ```
 
 External tools these need: `stockfish` (`brew install stockfish`) and
 `fastchess` (built from source into `~/.local/bin`; `engine/tools/sprt.py` prints
 the recipe if it is missing). `tune.py` needs `quiet-labeled.epd` in
 `~/.local/share/pycheckmate/` — 39 MB of public labeled positions, deliberately
-not committed; the tool prints the `curl` line if it is missing.
+not committed; the tool prints the `curl` line if it is missing. `build_book.py`
+likewise needs a PGN corpus (`lichess_elite.zip`, ~150 MB) in that same data
+dir and prints its `curl` line if absent; its *output*, `books/book.json`, is
+small and **is** committed so the engine ships with its book.
 
 Run `pytest` and the full `mypy` command above before finishing any change — they are the project's quality gates.
 
@@ -77,6 +81,8 @@ The two paths meet at `Move.from_ai_tuple(tuple, board)` / `Move.to_ai_tuple()`:
 **`engine/tt.py`** — the transposition-table contract: entry layout `(depth, flag, score, best_move, generation)` and the three flags. Deliberately not a class; the probe runs at every node and a method call there would cost more than it explains.
 
 **`engine/pgn.py`** — PGN/SAN import (pure stdlib). SAN tokens are resolved by *matching* against `generate_legal()` rather than re-implementing rules; `game_from_pgn()` replays a full PGN into a `GameState` with an intact `move_log`. `looks_like_fen()` is the import screen's FEN-vs-PGN discriminator.
+
+**`engine/book.py`** — opening book (pure stdlib). A single dict probe on `gs.zobrist_key` returns a move strong games actually played, so `handle_go` in `uci.py` plays instantly without searching until we leave known theory (weighted-random among a position's book moves, so repeat opponents can't memorise our lines). The book (`books/book.json`, ~700 KB, committed) is built offline by `engine/tools/build_book.py` from the Lichess Elite Database and keyed by the same Zobrist key the search uses. Optional: with no `books/book.json`, `book_move` returns `None` and the engine just searches from move one. **Not** the same as the tiny hand-written SAN table in `analysis.py`, which only tags review moves as `book` and is far too shallow to play from.
 
 **`engine/analysis.py`** — chess.com-style game review (pure stdlib). Scores are converted to win% (logistic curve) and each move is graded by win% loss: `best/excellent/good/inaccuracy/mistake/blunder` ladder plus `brilliant` (sound sacrifice, via a lightweight attacker-scan heuristic), `great_find` (only good move, verified by a second search excluding the best move), `missed_win`, `book` (small SAN-line opening table, built lazily), and `forced`. Tag string values double as `evaluate_icons/` file stems. `GameAnalysis` runs the whole-game loop on a daemon thread (one search per position; `evals[i]` = position before move i) and supports appending exploration moves mid-analysis; `search.search_position()` is the score-returning search variant it builds on.
 
