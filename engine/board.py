@@ -37,6 +37,49 @@ KNIGHT_DELTAS: tuple[tuple[int, int], ...] = (
     (1, -2), (1, 2), (2, -1), (2, 1)
 )
 
+# Precomputed attack geometry. Attack detection (`is_square_attacked`,
+# `check_pins_checks`) and sliding-move generation all walk rays outward from a
+# square, and all of them used to re-test `0 <= r < 8 and 0 <= c < 8` at every
+# step of every ray on every call. The board never changes shape, so the squares
+# along each ray can be enumerated once at import and simply walked afterwards.
+# `eval` and `search` already do this (`eval._MOBILITY_RAYS`,
+# `search._SEE_*_RAYS`); these tables extend it to `board` and `movegen`, the two
+# modules the search touches at every node. Purely an optimization — the squares
+# visited, and the order they are visited in, are identical.
+#
+# `_ATTACK_RAYS[row][col]` holds one ray per `ALL_DIRECTIONS` direction, in that
+# order, with empty rays kept so a direction's index (which the scanners use to
+# tell a rook attack from a bishop attack from a pawn attack) stays aligned.
+_ATTACK_RAYS: tuple[tuple[tuple[tuple[tuple[int, int], ...], ...], ...], ...] = tuple(
+    tuple(
+        tuple(
+            tuple((r + dr * j, c + dc * j) for j in range(1, 8)
+                  if 0 <= r + dr * j < 8 and 0 <= c + dc * j < 8)
+            for dr, dc in ALL_DIRECTIONS
+        )
+        for c in range(8)
+    )
+    for r in range(8)
+)
+# `_SLIDE_RAYS[row][col]` maps each direction to its ray, for the move generator,
+# which walks a caller-supplied *subset* of directions (a bishop's diagonals, a
+# rook's files/ranks) and matches them against pin rays — so it indexes by
+# direction, not by the fixed `ALL_DIRECTIONS` position the scanners use.
+_SLIDE_RAYS: tuple[tuple[dict[tuple[int, int], tuple[tuple[int, int], ...]], ...], ...] = tuple(
+    tuple(dict(zip(ALL_DIRECTIONS, _ATTACK_RAYS[r][c])) for c in range(8))
+    for r in range(8)
+)
+# `_KNIGHT_ATTACKS[row][col]` is the on-board knight-hop targets, in
+# `KNIGHT_DELTAS` order (off-board hops dropped).
+_KNIGHT_ATTACKS: tuple[tuple[tuple[tuple[int, int], ...], ...], ...] = tuple(
+    tuple(
+        tuple((r + dr, c + dc) for dr, dc in KNIGHT_DELTAS
+              if 0 <= r + dr < 8 and 0 <= c + dc < 8)
+        for c in range(8)
+    )
+    for r in range(8)
+)
+
 # Lightweight AI move-type codes used in 5-element move tuples
 # 0=Normal, 1=Castle, 2=En Passant, 3=Promo(Q), 4=Promo(R), 5=Promo(B), 6=Promo(N)
 AI_PROMO_PIECES: dict[int, str] = {3: 'Q', 4: 'R', 5: 'B', 6: 'N'}
@@ -848,7 +891,12 @@ class GameState:
         old_enpassant = self.enpassant_possible
         old_zobrist = self.zobrist_key
         old_halfmove_clock = self.halfmove_clock
-        old_rights_index = self._castle_rights_index()
+        # Castling rights only change on a king move, a rook leaving a home
+        # corner, or a home-corner rook being captured — a small minority of
+        # moves. Track whether any of those fired so the two index packs and the
+        # Zobrist castling XOR below can be skipped entirely for every pawn,
+        # minor and queen move (the common case).
+        rights_changed = False
 
         # Same rule `make_move` applies: a pawn advance or a capture is
         # irreversible progress and restarts the count. Move types 3-6 are
@@ -874,10 +922,12 @@ class GameState:
             self.white_king_location = (end_row, end_col)
             self.white_castle_king_side = False
             self.white_castle_queen_side = False
+            rights_changed = True
         elif piece_moved == BK:
             self.black_king_location = (end_row, end_col)
             self.black_castle_king_side = False
             self.black_castle_queen_side = False
+            rights_changed = True
 
         if move_type == 1:  # Castle
             if end_col - start_col == 2:  # King side
@@ -924,27 +974,35 @@ class GameState:
 
         if PIECE_TYPE[piece_moved] == ROOK:
             if start_row == 7:
-                if start_col == 0: self.white_castle_queen_side = False
-                elif start_col == 7: self.white_castle_king_side = False
+                if start_col == 0: self.white_castle_queen_side = False; rights_changed = True
+                elif start_col == 7: self.white_castle_king_side = False; rights_changed = True
             elif start_row == 0:
-                if start_col == 0: self.black_castle_queen_side = False
-                elif start_col == 7: self.black_castle_king_side = False
+                if start_col == 0: self.black_castle_queen_side = False; rights_changed = True
+                elif start_col == 7: self.black_castle_king_side = False; rights_changed = True
 
         if captured_piece != EMPTY and PIECE_TYPE[captured_piece] == ROOK:
             if end_row == 7:
-                if end_col == 0: self.white_castle_queen_side = False
-                elif end_col == 7: self.white_castle_king_side = False
+                if end_col == 0: self.white_castle_queen_side = False; rights_changed = True
+                elif end_col == 7: self.white_castle_king_side = False; rights_changed = True
             elif end_row == 0:
-                if end_col == 0: self.black_castle_queen_side = False
-                elif end_col == 7: self.black_castle_king_side = False
+                if end_col == 0: self.black_castle_queen_side = False; rights_changed = True
+                elif end_col == 7: self.black_castle_king_side = False; rights_changed = True
 
         self.white_to_move = not self.white_to_move
 
-        # Finalize the incremental Zobrist key: side, castling delta, EP files
+        # Finalize the incremental Zobrist key: side, castling delta, EP files.
+        # The castling delta is only possible when a rights-clearing branch
+        # above actually fired; otherwise old and new indices are equal and the
+        # XOR is a no-op, so skip both packs. The old index is repacked from the
+        # pre-move rights tuple, since the booleans have since been mutated.
         key ^= ZOBRIST_SIDE
-        new_rights_index = self._castle_rights_index()
-        if new_rights_index != old_rights_index:
-            key ^= ZOBRIST_CASTLING[old_rights_index] ^ ZOBRIST_CASTLING[new_rights_index]
+        if rights_changed:
+            wk, wq, bk_, bq = old_castle_rights
+            old_rights_index = ((8 if wk else 0) | (4 if wq else 0)
+                                | (2 if bk_ else 0) | (1 if bq else 0))
+            new_rights_index = self._castle_rights_index()
+            if new_rights_index != old_rights_index:
+                key ^= ZOBRIST_CASTLING[old_rights_index] ^ ZOBRIST_CASTLING[new_rights_index]
         if old_enpassant is not None:
             key ^= ZOBRIST_EP_FILE[old_enpassant[1]]
         if self.enpassant_possible is not None:
@@ -1089,58 +1147,55 @@ class GameState:
             enemy_knight = WN
         enemy_is_black = white
 
+        # Walk the precomputed rays (see `_ATTACK_RAYS`). `d` is still the
+        # direction (needed to record a pin/check ray), `i` still indexes
+        # `ALL_DIRECTIONS`, and `k == 0` is the old `j == 1` adjacency test.
+        rays = _ATTACK_RAYS[row][col]
         for i, d in enumerate(ALL_DIRECTIONS):
             possible_pins: tuple = ()
-            for j in range(1, 8):
-                end_row = row + d[0] * j
-                end_col = col + d[1] * j
-                if 0 <= end_row < 8 and 0 <= end_col < 8:
-                    end_piece = board[end_row][end_col]
+            for k, (end_row, end_col) in enumerate(rays[i]):
+                end_piece = board[end_row][end_col]
 
-                    # Ignore moving phantom King to prevent false blocks
-                    if friendly_lo <= end_piece <= friendly_hi and PIECE_TYPE[end_piece] != KING:
-                        if len(possible_pins) == 0:
-                            possible_pins = (end_row, end_col, d[0], d[1])
-                        else:
-                            break
-                    elif enemy_lo <= end_piece <= enemy_hi:
-                        enemy_piece_type = PIECE_TYPE[end_piece]
+                # Ignore moving phantom King to prevent false blocks
+                if friendly_lo <= end_piece <= friendly_hi and PIECE_TYPE[end_piece] != KING:
+                    if len(possible_pins) == 0:
+                        possible_pins = (end_row, end_col, d[0], d[1])
+                    else:
+                        break
+                elif enemy_lo <= end_piece <= enemy_hi:
+                    enemy_piece_type = PIECE_TYPE[end_piece]
 
-                        if (
-                            (0 <= i <= 3 and enemy_piece_type == ROOK)
-                            or (4 <= i <= 7 and enemy_piece_type == BISHOP)
-                            or (
-                                j == 1
-                                and (
-                                        (enemy_is_black and 4 <= i <= 5)
-                                        or (not enemy_is_black and 6 <= i <= 7)
-                                )
-                                and enemy_piece_type == PAWN
+                    if (
+                        (0 <= i <= 3 and enemy_piece_type == ROOK)
+                        or (4 <= i <= 7 and enemy_piece_type == BISHOP)
+                        or (
+                            k == 0
+                            and (
+                                    (enemy_is_black and 4 <= i <= 5)
+                                    or (not enemy_is_black and 6 <= i <= 7)
                             )
-                            or (enemy_piece_type == QUEEN)
-                            or (j == 1 and enemy_piece_type == KING)
-                        ):
-                            if len(possible_pins) == 0:
-                                in_check = True
-                                checks.append((end_row, end_col, d[0], d[1]))
-                                break
-                            else:
-                                pins[(possible_pins[0], possible_pins[1])] = (possible_pins[2], possible_pins[3])
-                                break
-                        else:
+                            and enemy_piece_type == PAWN
+                        )
+                        or (enemy_piece_type == QUEEN)
+                        or (k == 0 and enemy_piece_type == KING)
+                    ):
+                        if len(possible_pins) == 0:
+                            in_check = True
+                            checks.append((end_row, end_col, d[0], d[1]))
                             break
-                else:
-                    break
+                        else:
+                            pins[(possible_pins[0], possible_pins[1])] = (possible_pins[2], possible_pins[3])
+                            break
+                    else:
+                        break
 
-        # Check for Knight attacks (they bypass pins)
-        for move in KNIGHT_DELTAS:
-            end_row = row + move[0]
-            end_col = col + move[1]
-            if 0 <= end_row < 8 and 0 <= end_col < 8:
-                if board[end_row][end_col] == enemy_knight:
-                    in_check = True
-                    checks.append((end_row, end_col, move[0], move[1]))
-                    break
+        # Check for Knight attacks (they bypass pins). The old loop stored the
+        # knight delta alongside the square; it is just the square minus the king.
+        for end_row, end_col in _KNIGHT_ATTACKS[row][col]:
+            if board[end_row][end_col] == enemy_knight:
+                in_check = True
+                checks.append((end_row, end_col, end_row - row, end_col - col))
+                break
 
         return in_check, pins, checks
 
@@ -1179,41 +1234,37 @@ class GameState:
             enemy_knight = WN
         enemy_is_black = white
 
-        for i, d in enumerate(ALL_DIRECTIONS):
-            for j in range(1, 8):
-                end_row = row + d[0] * j
-                end_col = col + d[1] * j
-                if 0 <= end_row < 8 and 0 <= end_col < 8:
-                    end_piece = board[end_row][end_col]
+        # Walk the precomputed rays (see `_ATTACK_RAYS`): `i` still indexes
+        # `ALL_DIRECTIONS`, so the rook/bishop/pawn discrimination is unchanged,
+        # and `k == 0` is the adjacent square the old code recognised as `j == 1`.
+        rays = _ATTACK_RAYS[row][col]
+        for i in range(8):
+            for k, (end_row, end_col) in enumerate(rays[i]):
+                end_piece = board[end_row][end_col]
 
-                    if friendly_lo <= end_piece <= friendly_hi and PIECE_TYPE[end_piece] != KING:
-                        break
-                    elif enemy_lo <= end_piece <= enemy_hi:
-                        enemy_piece_type = PIECE_TYPE[end_piece]
-
-                        if 0 <= i <= 3 and enemy_piece_type in (ROOK, QUEEN):
-                            return True
-                        elif 4 <= i <= 7 and enemy_piece_type in (BISHOP, QUEEN):
-                            return True
-                        elif j == 1 and enemy_piece_type == PAWN:
-                            if enemy_is_black and 4 <= i <= 5: return True
-                            elif not enemy_is_black and 6 <= i <= 7: return True
-                            # A pawn that does not attack this square still
-                            # blocks the ray for any slider behind it
-                            break
-                        elif j == 1 and enemy_piece_type == KING:
-                            return True
-                        else:
-                            break
-                else:
+                if friendly_lo <= end_piece <= friendly_hi and PIECE_TYPE[end_piece] != KING:
                     break
+                elif enemy_lo <= end_piece <= enemy_hi:
+                    enemy_piece_type = PIECE_TYPE[end_piece]
 
-        for m in KNIGHT_DELTAS:
-            end_row = row + m[0]
-            end_col = col + m[1]
-            if 0 <= end_row < 8 and 0 <= end_col < 8:
-                if board[end_row][end_col] == enemy_knight:
-                    return True
+                    if 0 <= i <= 3 and enemy_piece_type in (ROOK, QUEEN):
+                        return True
+                    elif 4 <= i <= 7 and enemy_piece_type in (BISHOP, QUEEN):
+                        return True
+                    elif k == 0 and enemy_piece_type == PAWN:
+                        if enemy_is_black and 4 <= i <= 5: return True
+                        elif not enemy_is_black and 6 <= i <= 7: return True
+                        # A pawn that does not attack this square still
+                        # blocks the ray for any slider behind it
+                        break
+                    elif k == 0 and enemy_piece_type == KING:
+                        return True
+                    else:
+                        break
+
+        for end_row, end_col in _KNIGHT_ATTACKS[row][col]:
+            if board[end_row][end_col] == enemy_knight:
+                return True
 
         return False
 
