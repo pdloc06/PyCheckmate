@@ -403,6 +403,7 @@ def parameters() -> list[Parameter]:
         _scalar('DOUBLED_PAWN_PENALTY', step=4),
         _scalar('ISOLATED_PAWN_PENALTY', step=4),
         _scalar('KING_SHIELD_BONUS', step=4),
+        _scalar('KING_ATTACKER_WEIGHT', step=1),
     ]
     params += [_element('MOBILITY_BONUS', i, step=1) for i in (2, 3, 4, 5)]
     params += [_element('PASSED_PAWN_BONUS', r, step=8) for r in range(1, 7)]
