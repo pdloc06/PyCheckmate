@@ -13,9 +13,11 @@ Supported commands: `uci`, `isready`, `ucinewgame`,
 `position startpos|fen <fen> [moves <uci>...]`,
 `go [depth N] [movetime MS] [wtime MS btime MS winc MS binc MS]`, `quit`.
 """
+import random
 import sys
 
 from engine.board import GameState, Move
+from engine.book import book_move
 from engine.movegen import generate_legal
 from engine.eval import CHECKMATE_SCORE, MATE_THRESHOLD
 from engine.movegen import MoveTuple
@@ -130,6 +132,10 @@ CLOCK_MAX_DEPTH = 64     # effectively unlimited: the clock is the real cap
 # moves' results, and cleared on `ucinewgame`. Zobrist keys identify
 # positions absolutely, so entries stay valid as the game advances.
 transposition_table: TTable = {}
+
+# Weighted-random source for opening-book picks. Unseeded, so each engine
+# process opens differently and a repeat opponent cannot memorise our lines.
+_book_rng = random.Random()
 
 # Clock this game started with, learned from the first `go` that carries clock
 # fields and cleared by `ucinewgame`. None until then. See `note_initial_clock`.
@@ -456,6 +462,15 @@ def handle_go(gs: GameState, tokens: list[str]) -> str:
     """
     if len(transposition_table) > TT_MAX_ENTRIES:
         transposition_table.clear()
+
+    # In known opening theory, play the book move instantly instead of
+    # searching — but only if it is actually legal here (a stale book must
+    # never make us forfeit on an illegal `bestmove`).
+    booked = book_move(gs.zobrist_key, _book_rng)
+    if booked is not None and any(m.get_uci_notation() == booked
+                                  for m in generate_legal(gs)):
+        print(f'info string book {booked}')
+        return booked
 
     # Each side has played half the plies in the log; the budget uses that to
     # age its estimate of how many moves are still to come.
