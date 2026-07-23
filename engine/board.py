@@ -891,7 +891,12 @@ class GameState:
         old_enpassant = self.enpassant_possible
         old_zobrist = self.zobrist_key
         old_halfmove_clock = self.halfmove_clock
-        old_rights_index = self._castle_rights_index()
+        # Castling rights only change on a king move, a rook leaving a home
+        # corner, or a home-corner rook being captured — a small minority of
+        # moves. Track whether any of those fired so the two index packs and the
+        # Zobrist castling XOR below can be skipped entirely for every pawn,
+        # minor and queen move (the common case).
+        rights_changed = False
 
         # Same rule `make_move` applies: a pawn advance or a capture is
         # irreversible progress and restarts the count. Move types 3-6 are
@@ -917,10 +922,12 @@ class GameState:
             self.white_king_location = (end_row, end_col)
             self.white_castle_king_side = False
             self.white_castle_queen_side = False
+            rights_changed = True
         elif piece_moved == BK:
             self.black_king_location = (end_row, end_col)
             self.black_castle_king_side = False
             self.black_castle_queen_side = False
+            rights_changed = True
 
         if move_type == 1:  # Castle
             if end_col - start_col == 2:  # King side
@@ -967,27 +974,35 @@ class GameState:
 
         if PIECE_TYPE[piece_moved] == ROOK:
             if start_row == 7:
-                if start_col == 0: self.white_castle_queen_side = False
-                elif start_col == 7: self.white_castle_king_side = False
+                if start_col == 0: self.white_castle_queen_side = False; rights_changed = True
+                elif start_col == 7: self.white_castle_king_side = False; rights_changed = True
             elif start_row == 0:
-                if start_col == 0: self.black_castle_queen_side = False
-                elif start_col == 7: self.black_castle_king_side = False
+                if start_col == 0: self.black_castle_queen_side = False; rights_changed = True
+                elif start_col == 7: self.black_castle_king_side = False; rights_changed = True
 
         if captured_piece != EMPTY and PIECE_TYPE[captured_piece] == ROOK:
             if end_row == 7:
-                if end_col == 0: self.white_castle_queen_side = False
-                elif end_col == 7: self.white_castle_king_side = False
+                if end_col == 0: self.white_castle_queen_side = False; rights_changed = True
+                elif end_col == 7: self.white_castle_king_side = False; rights_changed = True
             elif end_row == 0:
-                if end_col == 0: self.black_castle_queen_side = False
-                elif end_col == 7: self.black_castle_king_side = False
+                if end_col == 0: self.black_castle_queen_side = False; rights_changed = True
+                elif end_col == 7: self.black_castle_king_side = False; rights_changed = True
 
         self.white_to_move = not self.white_to_move
 
-        # Finalize the incremental Zobrist key: side, castling delta, EP files
+        # Finalize the incremental Zobrist key: side, castling delta, EP files.
+        # The castling delta is only possible when a rights-clearing branch
+        # above actually fired; otherwise old and new indices are equal and the
+        # XOR is a no-op, so skip both packs. The old index is repacked from the
+        # pre-move rights tuple, since the booleans have since been mutated.
         key ^= ZOBRIST_SIDE
-        new_rights_index = self._castle_rights_index()
-        if new_rights_index != old_rights_index:
-            key ^= ZOBRIST_CASTLING[old_rights_index] ^ ZOBRIST_CASTLING[new_rights_index]
+        if rights_changed:
+            wk, wq, bk_, bq = old_castle_rights
+            old_rights_index = ((8 if wk else 0) | (4 if wq else 0)
+                                | (2 if bk_ else 0) | (1 if bq else 0))
+            new_rights_index = self._castle_rights_index()
+            if new_rights_index != old_rights_index:
+                key ^= ZOBRIST_CASTLING[old_rights_index] ^ ZOBRIST_CASTLING[new_rights_index]
         if old_enpassant is not None:
             key ^= ZOBRIST_EP_FILE[old_enpassant[1]]
         if self.enpassant_possible is not None:
