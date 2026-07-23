@@ -5,7 +5,8 @@ Static evaluation: scoring a position without searching it.
 sign convention is always White's perspective, and the search flips it for
 Black. It is material plus piece-square tables, plus the positional terms
 below: mobility, pawn structure, rook activity, bishop and knight quality,
-king shelter, and a mop-up term for converting won pawnless endgames.
+king shelter, king-attacker pressure, and a mop-up term for converting won
+pawnless endgames.
 
 The evaluation is a *pure function of the position*, and `_EVAL_CACHE` depends
 on that being true. It is keyed on the Zobrist key alone, so anything that
@@ -163,6 +164,22 @@ ISOLATED_PAWN_PENALTY = 12
 PASSED_PAWN_BONUS = (0, 56, 16, -14, -18, -12, -6, 0)
 # Per-pawn bonus for pawns sheltering the king (middlegame only)
 KING_SHIELD_BONUS = 20
+# King-attacker pressure (middlegame only). For each of the up-to-eight squares
+# ringing a king that the enemy attacks, danger accrues; the penalty is that
+# count *squared* times this weight, so several attackers massing on the king
+# hurt far more than the same attackers scattered — which is exactly the blind
+# spot the game record exposed (the engine grabbed pawns while an enemy
+# queen+minor+rook assembled). Squared, not linear, because a mating attack is
+# a threshold phenomenon, not a sum of independent threats. Texel-fittable.
+#
+# ponytail: the ring squares must be tested individually (per-square
+# `is_square_attacked`), which is ~34% NPS on a queens-on bench. The cheap
+# alternative — counting enemy sliders/knights bearing on the king's *own* rays
+# — was measured against the 6 real blunder positions and read 0 on every one
+# (the attackers hit the ring from perpendicular lines the king's rays miss), so
+# it is not an option. The real upgrade, if an SPRT blames the NPS, is a single
+# pass over the enemy piece list marking the 3x3 box, not this metric.
+KING_ATTACKER_WEIGHT = 3
 
 # --- Mop-up: converting a won pawnless endgame ---------------------------
 # Material plus piece-square tables is *flat* in K+Q vs K: every queen move
@@ -467,6 +484,11 @@ def evaluate(gs: GameState) -> int:
     non_pawn_material = 0
     white_bishops = 0
     black_bishops = 0
+    # Whether each side still has a queen — the king-attacker term below only
+    # fires against a side whose enemy has one, since a mating attack without a
+    # queen is vanishingly rare at this strength and the ring scan is not free.
+    white_queen = False
+    black_queen = False
     white_pawns: list[tuple[int, int]] = []
     black_pawns: list[tuple[int, int]] = []
     # Per-file extremes of each side's pawns, used for the passed-pawn test.
@@ -515,6 +537,8 @@ def evaluate(gs: GameState) -> int:
                 white_rooks.append((row, col))
             elif piece_type == KNIGHT:
                 white_knights.append((row, col))
+            elif piece_type == QUEEN:
+                white_queen = True
 
     for row, col in gs.black_pieces:
         piece = board[row][col]
@@ -539,6 +563,8 @@ def evaluate(gs: GameState) -> int:
                 black_rooks.append((row, col))
             elif piece_type == KNIGHT:
                 black_knights.append((row, col))
+            elif piece_type == QUEEN:
+                black_queen = True
 
     if white_bishops >= 2:
         score += BISHOP_PAIR_BONUS
@@ -646,6 +672,30 @@ def evaluate(gs: GameState) -> int:
         shield = (KING_SHIELD_BONUS * _pawn_shield(board, wk_row, wk_col, WP, -1)
                   - KING_SHIELD_BONUS * _pawn_shield(board, bk_row, bk_col, BP, 1))
         score += shield * phase // PHASE_MAX
+
+        # King-attacker pressure: how many of the squares ringing each king the
+        # enemy controls, scored only against the king whose enemy has a queen.
+        # `is_square_attacked` answers for the enemy of the side to move, so we
+        # flip the turn to query each king in turn and restore it in `finally` —
+        # the flip touches nothing else in this function, which computes an
+        # absolute White-perspective score and never reads the turn. A
+        # surrounded enemy king helps us (+), a surrounded own king hurts (-).
+        if black_queen or white_queen:
+            saved_turn = gs.white_to_move
+            try:
+                w_danger = b_danger = 0
+                if black_queen:
+                    gs.white_to_move = True   # Black attackers on the White king
+                    w_danger = sum(gs.is_square_attacked(r, c)
+                                   for r, c in _king_ring(wk_row, wk_col))
+                if white_queen:
+                    gs.white_to_move = False  # White attackers on the Black king
+                    b_danger = sum(gs.is_square_attacked(r, c)
+                                   for r, c in _king_ring(bk_row, bk_col))
+            finally:
+                gs.white_to_move = saved_turn
+            danger = (b_danger * b_danger - w_danger * w_danger)
+            score += danger * KING_ATTACKER_WEIGHT * phase // PHASE_MAX
 
     # Mop-up. Gated on there being no pawns at all, which is both the case
     # where the evaluation goes flat and a condition already in hand from the
@@ -780,6 +830,28 @@ def _pawn_shield(
                     count += 1
                     break  # one pawn per file
     return count
+
+
+def _king_ring(row: int, col: int) -> list[tuple[int, int]]:
+    """
+    The up-to-eight squares immediately surrounding a king, clipped to the
+    board. The king's own square is excluded — an attack on it is check, which
+    the search handles; what this term cares about is the enemy owning the
+    king's shelter and escape squares.
+
+    Parameters
+    ----------
+    row, col : int
+        The king's square.
+
+    Returns
+    -------
+    list of (int, int)
+        The 3, 5 or 8 in-board neighbour squares (corner/edge/interior king).
+    """
+    return [(row + dr, col + dc)
+            for dr in (-1, 0, 1) for dc in (-1, 0, 1)
+            if (dr or dc) and 0 <= row + dr < 8 and 0 <= col + dc < 8]
 
 
 def _insufficient_material(gs: GameState) -> bool:
