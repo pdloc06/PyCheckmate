@@ -663,8 +663,8 @@ here, and it costs one config line.
 
 | # | Item | Est. Elo | Effort | Status |
 | --- | --- | --- | --- | --- |
-| 3 | Texel-tune the 34 constants + PSTs | +50-100 | 2-3 days | **tool built 2026-07-22, blocked on data volume** |
-| 4 | King safety (attacker count/weight on king zone) | meaningful, targets §7.2 | 1-2 days | next candidate |
+| 3 | Texel-tune the 34 constants + PSTs | +50-100 | 2-3 days | **done 2026-07-23: +20 Elo, SPRT (1,300 games), merged** |
+| 4 | King safety (attacker count/weight on king zone) | meaningful, targets §7.2 | 1-2 days | **next candidate — now backed by data, see 7.5 note** |
 | 5 | Incremental eval accumulator (removes the 22% slice) | +0.3 ply | 1-2 days | |
 
 **Tier 3 — depth**
@@ -708,6 +708,26 @@ only by search quality. That is a good ceiling to aim at and an honest one to
 state up front.
 
 **Re-run `calibrate.py` after every tier.** The number is the point.
+
+> **Result (2026-07-23).** Texel tuning (Tier 2 #3) passed a 1,300-game SPRT at
+> **+20 Elo** and merged. Calibrating the merged engine then bracketed the
+> crossover at Stockfish **~2400**, up from ~2133 in July. Re-calibrating the
+> *July v1 engine* under today's Stockfish still reads ~2180, so the ruler is
+> stable and the ~+220-Elo gain is real, not drift — but most of it is the
+> **Phase 1 endgame bundle** (50-move rule in search + mop-up), not the tune.
+> That bundle shipped unvalidated; this retroactively vindicates it. Caveats:
+> the +200 is four changes measured together at n=20 (±150 bands), and `UCI_Elo`
+> is a soft internal ruler, not a Lichess rating. So Tiers 0-2 have already
+> reached the low end of the 2400-2600 ambition on *this* ruler.
+>
+> **King safety (Tier 2 #4) is next, and the data now backs it.** Post-Phase 1,
+> the blunder hotspot moved from the endgame (was 47% of blunders, now 23%) to
+> the **middlegame (moves 16-32: 41.5% of blunders, worst rate 8.8/100)** — and
+> it is *not* a clock problem, since that phase gets the most time per move
+> (9.4s) and still blunders most. That is an evaluation blind spot, which an
+> eval term can fix. The cheap de-risk before spending 1-2 days: eyeball the
+> worst middlegame blunder positions and confirm the king is the theme rather
+> than scattered tactics.
 
 ---
 
