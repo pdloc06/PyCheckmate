@@ -674,21 +674,11 @@ def run_review(
                     # Move input mirrors the game's two-click entry (with
                     # auto-queen promotions); any legal move works from any
                     # position — departures from the game open a variation
-                    if sq_selected == clicked_square:
-                        sq_selected = None
-                        player_clicks = []
-                    else:
-                        sq_selected = clicked_square
-                        player_clicks.append(sq_selected)
+                    sq_selected, player_clicks = graphics.apply_square_click(
+                        sq_selected, player_clicks, clicked_square
+                    )
                     if len(player_clicks) == 2:
-                        matched = next(
-                            (
-                                move for move in valid_moves
-                                if (move.start_row, move.start_col) == player_clicks[0]
-                                and (move.end_row, move.end_col) == player_clicks[1]
-                            ),
-                            None,
-                        )
+                        matched = graphics.match_click_move(valid_moves, player_clicks)
                         if matched is not None:
                             play_board_move(matched)
                         else:
@@ -959,28 +949,22 @@ def run_game(
                     if clicked_square is None or is_game_over() or not human_turn or ai_thinking:
                         continue
 
-                    if sq_selected == clicked_square:
-                        sq_selected = None
-                        player_clicks = []
-                    else:
-                        sq_selected = clicked_square
-                        player_clicks.append(sq_selected)
+                    sq_selected, player_clicks = graphics.apply_square_click(
+                        sq_selected, player_clicks, clicked_square
+                    )
 
                     if len(player_clicks) == 2:
-                        for move in valid_moves:
-                            if (move.start_row == player_clicks[0][0] and move.start_col == player_clicks[0][1] and
-                                    move.end_row == player_clicks[1][0] and move.end_col == player_clicks[1][1]):
-
-                                if move.is_pawn_promotion:
-                                    promoting_move = move  # Pause logic to display UI menu
-                                else:
-                                    commit_move(move)
-                                    sq_selected = None
-                                    player_clicks = []
-                                break
-
-                        if not move_made and promoting_move is None:
+                        matched = graphics.match_click_move(valid_moves, player_clicks)
+                        if matched is None:
+                            # Not a legal pair: treat the second click as the
+                            # start of a fresh selection rather than resetting
                             player_clicks = player_clicks[1:]
+                        elif matched.is_pawn_promotion:
+                            promoting_move = matched  # Pause logic to display UI menu
+                        else:
+                            commit_move(matched)
+                            sq_selected = None
+                            player_clicks = []
 
                 # Logic when a player clicks inside the move log panel area
                 else:

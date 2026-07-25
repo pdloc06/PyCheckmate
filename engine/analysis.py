@@ -34,7 +34,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from engine import pgn
+from engine import book
 from engine.board import (
     ALL_DIRECTIONS,
     KNIGHT_DELTAS,
@@ -474,98 +474,6 @@ def accuracy_from_drops(drops: list[float]) -> float:
     return max(0.0, min(100.0, accuracy))
 
 
-# ----------------------------------------------------------------------
-# Opening book (for the "book" tag)
-# ----------------------------------------------------------------------
-# A miniature theory table: the first moves of the most common openings.
-# Every position reached along one of these lines counts as "book". Lines
-# are stored as SAN so they stay human-readable; they are replayed through
-# the engine's own move generator the first time the book is needed.
-_BOOK_LINES: tuple[str, ...] = (
-    # 1. e4 e5
-    'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6',                    # Italian, Giuoco Piano
-    'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5',                          # Two Knights
-    'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6',    # Ruy Lopez, closed
-    'e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4 d4 Nd6 Bxc6 dxc6',       # Ruy Lopez, Berlin
-    'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6 Nxc6 bxc6 e5 Qe7',       # Scotch
-    'e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4 d4 d5 Bd3',              # Petrov
-    'e4 e5 Nc3 Nf6 f4 d5 fxe5 Nxe4',                         # Vienna
-    'e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4 O-O O-O d3 d6',           # Four Knights
-    'e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6 Nc3 Be7',                 # Philidor
-    'e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 exd4 O-O',      # Evans Gambit
-    'e4 e5 f4 exf4 Nf3 g5 h4 g4 Ne5',                        # King's Gambit
-    # Sicilian
-    'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be2 e5',           # Najdorf
-    'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O',   # Dragon
-    'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5 Ndb5 d6',         # Sveshnikov
-    'e4 c5 c3 Nf6 e5 Nd5 d4 cxd4 Nf3',                       # Alapin
-    'e4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 d3 d6',                     # Closed Sicilian
-    # Other 1. e4 defences
-    'e4 e6 d4 d5 Nc3 Bb4 e5 c5 a3 Bxc3+ bxc3 Ne7',           # French, Winawer
-    'e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6',                      # French, advance
-    'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5 Ng3 Bg6 h4 h6 Nf3',       # Caro-Kann, classical
-    'e4 c6 d4 d5 e5 Bf5 Nf3 e6 Be2 Nd7',                     # Caro-Kann, advance
-    'e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6 Nf3 Bf5',                # Scandinavian
-    'e4 d6 d4 Nf6 Nc3 g6 Be2 Bg7 Nf3 O-O O-O',               # Pirc
-    # 1. d4
-    'd4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 h6',             # Queen's Gambit Declined
-    'd4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5 e3 e6',             # Slav
-    'd4 d5 c4 c6 Nf3 Nf6 Nc3 e6 e3 Nbd7 Bd3 dxc4 Bxc4 b5',   # Semi-Slav
-    'd4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5 O-O a6',            # Queen's Gambit Accepted
-    'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6',     # King's Indian
-    'd4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Nf3 c5', # Grünfeld
-    'd4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O Nc6',     # Nimzo-Indian
-    'd4 Nf6 c4 e6 Nf3 b6 g3 Bb7 Bg2 Be7 O-O O-O',            # Queen's Indian
-    'd4 Nf6 c4 e6 g3 d5 Bg2 Be7 Nf3 O-O O-O dxc4',           # Catalan
-    'd4 d5 Bf4 Nf6 e3 e6 Nf3 c5 c3 Nc6 Nbd2 Bd6 Bg3',        # London System
-    # Flank openings
-    'c4 e5 Nc3 Nf6 Nf3 Nc6 g3 d5 cxd5 Nxd5 Bg2 Nb6 O-O Be7', # English, reversed Sicilian
-    'c4 c5 Nf3 Nf6 d4 cxd4 Nxd4 e6 g3',                      # English, symmetric
-    'Nf3 d5 c4 e6 g3 Nf6 Bg2 Be7 O-O O-O',                   # Réti
-)
-
-# Lazily built: FEN position keys (first four fields) of every book position
-_book_keys: set[str] | None = None
-_book_lock = threading.Lock()
-
-
-def _position_key(gs: GameState) -> str:
-    """Identity of a position for book lookup: FEN without the move counters."""
-    return ' '.join(gs.to_fen().split()[:4])
-
-
-def _build_book() -> set[str]:
-    """Replay every book line and collect the position keys along the way."""
-    keys: set[str] = set()
-    for line in _BOOK_LINES:
-        gs = GameState()
-        for token in line.split():
-            move = pgn.san_to_move(gs, token)
-            gs.make_move(move)
-            keys.add(_position_key(gs))
-    return keys
-
-
-def is_book_position(gs: GameState) -> bool:
-    """
-    Check whether the current position is part of the built-in opening book.
-
-    Parameters
-    ----------
-    gs : GameState
-        The position *after* the move being judged.
-
-    Returns
-    -------
-    bool
-        True when the position lies on one of the known theory lines.
-    """
-    global _book_keys
-    if _book_keys is None:
-        with _book_lock:
-            if _book_keys is None:  # Double-checked: build only once
-                _book_keys = _build_book()
-    return _position_key(gs) in _book_keys
 
 
 # ----------------------------------------------------------------------
@@ -712,7 +620,7 @@ class GameAnalysis:
             # detection from this list
             gs.zobrist_history.append(gs.zobrist_key)
 
-            in_book = in_book and is_book_position(gs)
+            in_book = in_book and book.in_book(gs.zobrist_key)
             after = evaluate_position(gs, self._max_depth, self._time_limit)
             self.evals[next_move + 1] = after
 

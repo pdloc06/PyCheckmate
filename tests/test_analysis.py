@@ -5,7 +5,9 @@ opening-book lookups, and the background whole-game analyser.
 """
 import time
 
-from engine import analysis
+import pytest
+
+from engine import analysis, book
 from engine.board import GameState
 from engine.eval import CHECKMATE_SCORE
 from engine.search import search_position
@@ -147,16 +149,25 @@ def test_sacrifice_state_is_restored():
 
 # --- Opening book ---
 def test_book_recognizes_theory_and_rejects_novelty(gs):
-    """Verify a mainline position is book and a random one is not."""
+    """Verify a mainline position is book and a random one is not.
+
+    The review's `book` tag now probes the engine's real `books/book.json`
+    (see `engine.book.in_book`) rather than a second, hand-written table, so
+    this asserts against the shipped book. Skipped when the book is absent —
+    it is optional at runtime by design.
+    """
+    if not book.in_book(GameState().zobrist_key):
+        pytest.skip('books/book.json not present; the book is optional')
+
     italian = GameState.from_fen(
         'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3'
     )
-    assert analysis.is_book_position(italian)
+    assert book.in_book(italian.zobrist_key)
 
     novelty = GameState.from_fen(
         'rnbqkbnr/pppppppp/8/8/7P/8/PPPPPPP1/RNBQKBNR b KQkq - 0 1'
     )  # 1. h4 is not in anyone's book
-    assert not analysis.is_book_position(novelty)
+    assert not book.in_book(novelty.zobrist_key)
 
 
 # --- Position evaluation & accuracy ---
