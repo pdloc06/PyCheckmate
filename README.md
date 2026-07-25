@@ -77,6 +77,31 @@ The engine is pure standard library precisely so it can run there.
 uv python install pypy3.11       # auto-detected; the GUI stays on CPython
 ```
 
+<details>
+<summary><b>Windows:</b> <code>uv sync</code> fails with "An Application Control policy has blocked this file"</summary>
+
+Windows 11's Smart App Control blocks unsigned executables, and the Python that
+`uv` downloads for itself is unsigned. Install a signed one and tell `uv` to use
+it instead of downloading:
+
+```powershell
+winget install --id=Python.Python.3.14 -e     # python.org build, PSF-signed
+uv sync --no-managed-python
+```
+
+Already have Python 3.10 or newer? Point `uv` at it rather than installing
+another — `.python-version` asks for 3.14, but the project only requires 3.10+:
+
+```powershell
+uv sync --no-managed-python -p 3.13
+```
+
+`setx UV_NO_MANAGED_PYTHON 1` makes the flag the default. Turning Smart App
+Control off (Windows Security → App & Browser Control) also works, but the
+signed-Python route costs nothing and leaves it on.
+
+</details>
+
 ## What it does
 
 | | |
