@@ -3,9 +3,9 @@ Transposition table: the shape of a stored search result.
 
 The table itself is a plain dict, deliberately. A dedicated class would put a
 Python method call on the hottest path in the engine — the probe runs at every
-node — and buys nothing a dict does not already do. What actually needed a home
-is the *contract*: what an entry contains and what its flag means, which was
-previously implicit in the code that read it.
+node — and buys nothing a dict does not already do. What does need a home is
+the *contract*: what an entry contains and what its flag means, which is
+otherwise implicit in the code that reads it.
 
 An entry is `(depth, flag, score, best_move, generation)`:
 

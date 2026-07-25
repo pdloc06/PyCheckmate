@@ -62,8 +62,8 @@ def test_side_to_move_in_check_after_ai_move():
     refuse to skip it. The cached ``in_check`` attribute cannot answer that:
     only ``get_valid_moves()`` refreshes it, so after ``make_ai_move()`` it
     still describes the *parent* position. This pins the distinction — the
-    search once read the stale flag, which silently disabled the guard meant
-    to keep forcing checks out of the futility skip.
+    distinction matters because reading the stale flag silently disables the
+    guard that keeps forcing checks out of the futility skip.
     """
     # White queen d1 -> d8 delivers check to the black king on e8.
     gs = GameState.from_fen('4k3/8/8/8/8/8/8/3QK3 w - - 0 1')
@@ -268,9 +268,9 @@ def test_bishop_pair_bonus(custom_gs):
     bishop raises the game phase, and the phase re-weights every blended term.
     A passed pawn whose middlegame and endgame values differ therefore scores
     differently in the two positions and leaks into the delta, even though the
-    pawn never moved. With only the black pawn on the board this test passed
-    for years and then failed the moment the passed-pawn values were retuned —
-    it had been relying on the old middlegame and endgame numbers happening to
+    pawn never moved. With only the black pawn on the board the test passes
+    until the passed-pawn values are retuned, at which point it fails — it was
+    relying on the middlegame and endgame numbers happening to
     blend to the same result at both material levels.
     """
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
@@ -445,18 +445,19 @@ def test_node_count_is_reproducible_for_a_seeded_search():
 
 def test_search_spends_most_of_its_time_budget():
     """
-    Guard the fix for a search that used to stop with a third of its clock left.
+The search must spend most of the clock it is given.
 
-    Two rules combined to waste it: an aborted iteration was discarded whole,
-    so the soft-stop gate refused to *start* one it could not finish. Measured,
-    that spent 58% of a 3s budget. Now `_search_root` keeps whatever an aborted
-    iteration proved -- root moves are ordered best-first, so a partial pass
-    either confirms the previous best or replaces it with a move that beat it a
-    ply deeper -- and the gate can sit near the full budget.
+    Two rules can combine to waste it: discarding an aborted iteration whole,
+    which then forces the soft-stop gate to refuse to *start* one it cannot
+    finish. That pairing spends only 58% of a 3s budget. `_search_root` instead
+    keeps whatever an aborted iteration proved -- root moves are ordered
+    best-first, so a partial pass either confirms the previous best or replaces
+    it with a move that beat it a ply deeper -- which lets the gate sit near
+    the full budget.
 
     A generous floor keeps this from being a flaky timing test: anything above
-    the old ~58% shows the mechanism works, and the check is only meaningful on
-    a position too complex to solve outright (which would legitimately return
+    that ~58% shows the mechanism works, and the check is only meaningful on a
+    position too complex to solve outright (which would legitimately return
     early on a mate score).
     """
     gs = GameState.from_fen(
@@ -532,12 +533,12 @@ def test_settled_search_narrows_the_gate_one_step_at_a_time():
     """
     The gate slides from SOFT_STOP_FRACTION down to half the budget.
 
-    Asserted against `soft_stop_gate` rather than against a stopwatch. An
-    earlier version of this test timed a real search and compared the elapsed
-    seconds to a threshold, which made it a coin flip whenever the machine was
-    busy — it duly failed while another benchmark was running. The policy is
-    exact arithmetic, so it can be pinned exactly; how long a search actually
-    takes belongs to a benchmark, not to a unit test.
+    Asserted against `soft_stop_gate` rather than against a stopwatch. Timing
+    a real search and comparing elapsed seconds to a threshold makes the test a
+    coin flip whenever the machine is busy, and it duly fails when a benchmark
+    is running alongside it. The policy is exact arithmetic and can be pinned
+    exactly; how long a search actually takes belongs to a benchmark, not to a
+    unit test.
     """
     budget = 4.0
     gates = [search.soft_stop_gate(budget, stable, panic=False)

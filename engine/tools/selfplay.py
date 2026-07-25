@@ -11,8 +11,8 @@ engine online.
 It reuses `engine.uci_client` to spawn real `engine.uci` subprocesses (the same
 code path the Lichess bridge uses), so anything that breaks here breaks online
 too. The driver itself is the referee: it holds the authoritative `GameState`,
-asks the side-to-move engine for a move, and **fails loudly on any illegal move
-or engine crash**. Games vary between runs because the search shuffles
+asks the side-to-move engine for a move, and fails loudly on any illegal move
+or engine crash. Games vary between runs because the search shuffles
 equal-scoring root moves (`_root_rng` in `engine/search.py`), so no opening book is
 needed to avoid replaying one game 20 times.
 
@@ -43,15 +43,15 @@ from engine.movegen import generate_legal
 # fold into an empty move list), but the cap guarantees termination even if
 # both engines shuffle forever.
 #
-# DEPTH used to be 6, described as a "safety cap" on the assumption that the
-# clock always ends the search first. Measurement said otherwise: at a 0.2s
-# budget, depth 6 completed naturally in 4 of 7 realistic positions — every
-# endgame and most late middlegames — leaving the engine idle on the rest of
-# its time. That quietly capped what the A/B harness could measure, because a
-# faster engine in a cap-bound position has nowhere to spend the speed, so
-# speed-oriented changes read as 0 Elo however much they really help. It now
-# sits above what the budget can reach, leaving the clock as the only binding
-# constraint; it still guarantees termination on a forced line.
+# DEPTH is set above what the budget can reach, so the clock is the only
+# binding constraint. A tighter cap looks like a harmless safety net on the
+# assumption that the clock always ends the search first, and is not: at a
+# 0.2s budget, depth 6 completes naturally in 4 of 7 realistic positions —
+# every endgame and most late middlegames — leaving the engine idle on the
+# rest of its time. That silently caps what a comparison harness can measure,
+# because a faster engine in a cap-bound position has nowhere to spend the
+# speed, so speed-oriented changes read as 0 Elo however much they help. The
+# cap still guarantees termination on a forced line.
 DEFAULT_GAMES = 20
 MOVETIME = 0.1   # seconds per move
 DEPTH = 12       # ply cap set above the budget's reach; the clock binds

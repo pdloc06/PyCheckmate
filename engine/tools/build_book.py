@@ -1,25 +1,26 @@
 """
 Build an opening book for the engine from a PGN corpus.
 
-The engine has no opening theory of its own: from the start position it simply
-searches, which is slow (the tree is at its widest) and blind (every strong
-opponent has *memorised* these positions and we rederive them move by move). An
-opening book fixes both — for a known position we play a move a corpus of strong
-games actually chose, instantly and soundly, and only start searching once we
-leave the book.
+Without a book the engine has no opening theory at all: from the start
+position it simply searches, which is slow (the tree is at its widest) and
+blind (every strong opponent has *memorised* these positions, while the engine
+rederives them move by move). A book fixes both. For a known position it plays
+a move a corpus of strong games actually chose, instantly and soundly, and only
+starts searching once the game leaves the book.
 
 This tool reads a PGN corpus, replays the first `MAX_PLIES` half-moves of each
 game, and tallies how often each move was played *from each position*. Positions
 are identified by their Zobrist key — the same 64-bit key the search already
 maintains — so the runtime lookup in `engine/uci.py` is a single dict probe on
-`gs.zobrist_key`. A move's tally becomes its weight: at runtime we pick weighted
-at random among a position's book moves, which favours the mainline while still
-varying our play so we cannot be trivially prepared for.
+`gs.zobrist_key`. A move's tally becomes its weight: at runtime the pick is
+weighted at random among a position's book moves, which favours the mainline
+while varying the play enough that an opponent cannot trivially prepare for
+it.
 
 Two filters keep the book small and sound:
 
-- `MIN_POS` — a position is kept only if this many games reached it, so we never
-  seed play from a line only one or two games ever tried.
+- `MIN_POS` — a position is kept only if this many games reached it, so play is
+  never seeded from a line only one or two games ever tried.
 - `MIN_MOVE` — within a kept position, a move seen fewer times than this is
   dropped as noise (a blunder, a transcription slip) rather than offered.
 

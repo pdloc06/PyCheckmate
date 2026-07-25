@@ -9,8 +9,8 @@ human-readable "Nf3"/"exd5" format), possibly decorated with move numbers,
 This module strips all the decoration down to the mainline SAN tokens and
 resolves each token against the engine's own legal-move generator: instead of
 re-implementing chess rules, a SAN string is simply matched against the Move
-objects `generate_legal(GameState)` already produces. That guarantees any
-move we accept is legal, and any ambiguity in the PGN is detected for free.
+objects `generate_legal(GameState)` already produces. That guarantees every
+accepted move is legal, and any ambiguity in the PGN is detected for free.
 
 Like the rest of `engine/`, this module is pure stdlib.
 """

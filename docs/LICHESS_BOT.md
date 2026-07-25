@@ -53,8 +53,8 @@ quit
   whole game (`find_best_move(..., tt=...)`), so each move starts warm from the
   previous searches; cleared on `ucinewgame`, capped at `TT_MAX_ENTRIES`.
 - **PyPy hosting** — the engine is pure stdlib specifically so it can run under
-  PyPy (~2x faster than CPython; the JIT stays warm across a game). Never
-  import pygame from `engine/`.
+  PyPy (~1.3x on the search, ~2.3x on move generation; the JIT stays warm
+  across a game). Never import pygame from `engine/`.
 - **Dead-draw detection** — `_insufficient_material` scores K vs K, lone minor,
   and KNN vs K as exact draws, so the bridge's draw-offer handling behaves.
 - **Opening book** — bridge-side only, zero engine work: lichess-bot reads a
@@ -62,9 +62,11 @@ quit
 
 ## Deployment (macOS / Apple Silicon)
 
-The bot only needs outbound HTTPS, so any always-on box works. This one runs on
-a **MacBook Air (M2) that travels**, which drives every choice below: the
-recipe is macOS-native and **manually controlled**.
+The bot only needs outbound HTTPS, so any always-on machine works. This
+deployment runs on a **MacBook Air (M2) that travels**, which drives every
+choice below: the recipe is macOS-native and **manually controlled**. On
+Windows, run the same pieces under WSL — the engine is plain UCI, but `bot`
+and `setup.sh` are POSIX shell.
 
 ### The laptop-sleep problem
 
@@ -113,22 +115,22 @@ down until you say otherwise, which is what keeps the rate limiter happy.
 Stopping is the whole cleanup — `caffeinate` dies with the bot and the Mac
 resumes normal sleep.
 
-### The log rotates, because it grows faster than you would guess
+### Log rotation
 
 `run.sh` passes `-v`, which puts lichess-bot at DEBUG level. At that level it
 echoes **every UCI `info` line the engine emits** — one per deepening
 iteration, per move, per game — plus the full move list of every `position`
-command, all wrapped in ANSI colour codes. That is genuinely worth having;
+command, all wrapped in ANSI colour codes. That verbosity is worth having:
 those `info` lines exist because two bugs stayed invisible for weeks without
 them (see `docs/BUILD_LOG.md`, "you cannot debug what you cannot see"). But
-`bot up` appends and nothing else truncates, so it had reached **129 MB across
-992,245 lines** before anyone thought to look.
+`bot up` appends and nothing else truncates, so the file reaches **129 MB
+across 992,245 lines** faster than the growth rate suggests.
 
-`bot up` now rotates it: over 50 MB, `bot.log` moves to `bot.log.1` before the
-bot starts, keeping exactly one generation. Two files, bounded total, and the
-last run is still there to read when something goes wrong. Turning off `-v`
-would be the other fix and is the wrong one — it trades the ability to debug a
-live bot for disk space that costs nothing.
+`bot up` therefore rotates it: over 50 MB, `bot.log` moves to `bot.log.1`
+before the bot starts, keeping exactly one generation. Two files, bounded
+total, and the last run is still there to read when something goes wrong.
+Turning off `-v` is the other available fix and the wrong one — it trades the
+ability to debug a live bot for disk space that costs nothing.
 
 ### Pinning the version a run is recorded under
 

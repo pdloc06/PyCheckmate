@@ -827,13 +827,14 @@ def run_game(
         """
         Report whether the game has ended, by any of its three routes.
 
-        Derived rather than stored, and that is the point. This used to be a
-        `game_over` flag that the move handler cleared and the render block
-        set again — but the render block only restored it for checkmate and
-        stalemate, never for a fallen flag. So undoing a move after losing on
-        time cleared the flag for good: the clock started ticking again and
-        the board accepted clicks, underneath a banner still announcing the
-        forfeit. Three sources of truth, two of them refreshed.
+        Derived rather than stored, and that is the point. A stored
+        `game_over` flag has to be cleared by the move handler and set again by
+        the render block, which restores it for checkmate and stalemate but has
+        no natural place to restore it for a fallen flag. Undoing a move after
+        losing on time then clears the flag for good: the clock starts ticking
+        again and the board accepts clicks, underneath a banner still
+        announcing the forfeit. Three sources of truth, two of them
+        refreshed.
         """
         return gs.is_checkmate or gs.is_stalemate or flag_fallen is not None
 
@@ -1098,9 +1099,8 @@ def run_game(
         if promoting_move is not None:
             ui.draw_promotion_menu(screen, promoting_move, board_flipped, move_log_font)
 
-        # Render match end states. These only draw now — the end state itself
-        # is `is_game_over()`, so there is no longer a way for one of these
-        # branches to forget to record it.
+        # Render match end states. These only draw; the end state itself is
+        # `is_game_over()`, so no branch here can forget to record it.
         if gs.is_checkmate:
             ui.winning_animation(screen, gs, not gs.white_to_move, board_flipped)
         elif gs.is_stalemate:

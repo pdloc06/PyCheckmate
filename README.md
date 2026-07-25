@@ -6,8 +6,9 @@ as a bot on Lichess, where it plays rated games as
 [@PyCheckmate](https://lichess.org/@/PyCheckmate). No chess libraries: the move
 generation, search and evaluation are all here.
 
-Built as a learning project, so the code is heavily commented and the
-[build log](docs/BUILD_LOG.md) records what broke and what each dead end cost.
+Built as a learning project, and written to be read: the comments explain why
+each part is the way it is, and the [build log](docs/BUILD_LOG.md) records what
+broke, what was measured, and what each dead end cost.
 
 ![Python](https://img.shields.io/badge/python-3.14-3776ab?style=flat-square)
 ![Engine dependencies](https://img.shields.io/badge/engine%20dependencies-0-1baf7a?style=flat-square)
@@ -45,10 +46,23 @@ describes neither.
 
 ## Quickstart
 
-```bash
-# uv is the only thing you install yourself; it manages Python 3.14 and the deps
-brew install uv                  # or: curl -LsSf https://astral.sh/uv/install.sh | sh
+`uv` is the only thing you install yourself; it manages Python 3.14 and every
+dependency from there.
 
+```bash
+# macOS / Linux
+brew install uv                  # or: curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+winget install --id=astral-sh.uv -e
+# or: powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+The rest is the same on every platform:
+
+```bash
 git clone https://github.com/pdloc06/PyCheckmate.git
 cd PyCheckmate
 uv sync
@@ -190,7 +204,7 @@ the question:
 | `bench.py` | Did a change that shouldn't alter play, not alter it? **Node counts must be identical** — a proof, not a p-value | seconds |
 | `sprt.py` | Is B stronger than A? Sequential test, stops when decisive, declines when neutral | hours |
 | `calibrate.py` | How strong in absolute terms, against a foreign engine? | ~1 hour |
-| `sf_watch.py` | Where did we actually go wrong? Grades every bot game with Stockfish, version-stamped | per game |
+| `sf_watch.py` | Where did the engine actually go wrong? Grades every bot game with Stockfish, version-stamped | per game |
 | perft | Is move generation still exactly correct? | seconds |
 
 Two rules were learned the expensive way and now govern all of it: **one change

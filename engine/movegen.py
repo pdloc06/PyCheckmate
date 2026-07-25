@@ -425,8 +425,8 @@ def _castle_moves(gs: GameState, row: int, col: int, possible_moves: list, for_a
 
 
 # Dispatch keyed by the 1-6 piece-type index (see PIECE_TYPE). A module
-# constant rather than the dict of bound methods `GameState.__init__` used to
-# rebuild for every position; the dispatch itself is unchanged.
+# constant rather than a dict of bound methods rebuilt per `GameState`, which
+# would pay for the rebuild on every position for no change in behaviour.
 _MOVE_FUNCTIONS = {
     PAWN: _pawn_moves,
     ROOK: _rook_moves,

@@ -53,11 +53,11 @@ DRAW_SCORE = 0
 BISHOP_PAIR_BONUS = 46
 
 # --- Piece quality -----------------------------------------------------
-# Until these, the evaluation understood pawns and rooks but barely knew
-# anything about knights and bishops: mobility and a pair bonus, nothing else.
-# That is a real blind spot rather than a refinement — a first rated loss turned
-# on scoring a bishop-vs-knight endgame move at +37 that Stockfish put ~200cp
-# the other way (see docs/ENGINE_V2_PLAN.md Part 8).
+# Without these terms the evaluation understands pawns and rooks but knows
+# almost nothing about knights and bishops beyond mobility and a pair bonus.
+# That is a blind spot rather than a missing refinement: a rated loss turned on
+# scoring a bishop-vs-knight endgame move at +37 that Stockfish put ~200cp the
+# other way.
 #
 # A bishop is "bad" in proportion to how many of its *own* pawns sit on the
 # squares it can never leave — they block its diagonals and cannot be defended
@@ -67,7 +67,7 @@ BISHOP_PAIR_BONUS = 46
 BAD_BISHOP_PENALTY = 6
 
 # A knight is strongest on a square the enemy can never challenge with a pawn,
-# defended by one of ours. Nimzowitsch's original definition also wanted a
+# defended by a friendly pawn. Nimzowitsch's original definition also wanted a
 # half-open file; engines generally drop that and keep "advanced, defended,
 # pawn-safe", which is what this does. The bonus is deliberately smaller than
 # the outpost's reputation suggests: it stacks with the piece-square tables,
@@ -79,21 +79,20 @@ KNIGHT_OUTPOST_BONUS = 26
 OUTPOST_ROWS_WHITE = (2, 3, 4)
 OUTPOST_ROWS_BLACK = (3, 4, 5)
 
-# Rook activity: rooks earn their keep on files the pawns have
-# vacated. A semi-open file (own pawns gone) gives the rook targets; a fully
-# open file gives it the whole board; the 7th rank attacks the enemy's pawn
-# line and boxes in the king. These are the terms whose absence let the bot
-# shuffle its rooks along the back rank while its first online loss was
-# being squeezed (lichess.org/GDTprQUM).
+# Rook activity: rooks earn their keep on files the pawns have vacated. A
+# semi-open file (own pawns gone) gives the rook targets; a fully open file
+# gives it the whole board; the 7th rank attacks the enemy's pawn line and
+# boxes in the king. Without these terms the engine has no reason to prefer any
+# of that, and shuffles its rooks along the back rank while it is squeezed.
 ROOK_SEMI_OPEN_FILE_BONUS = 18
 ROOK_OPEN_FILE_BONUS = 16
 ROOK_ON_SEVENTH_BONUS = 8
 
-# Mobility (loss-review follow-up): a small bonus per square a piece can move
-# to or capture on. The 12-game loss review showed the bot losing by grind —
-# slightly passive pieces on every move rather than tactical mistakes — and
-# mobility is the classic cure: cramped positions score worse, so the search
-# starts preferring moves that give its pieces room and deny the opponent's.
+# Mobility: a small bonus per square a piece can move to or capture on.
+# Reviewing 12 losses showed the engine losing by grind — slightly passive
+# pieces on every move rather than tactical mistakes — and mobility is the
+# classic cure: cramped positions score worse, so the search starts preferring
+# moves that give its pieces room and deny the opponent's.
 # Indexed by piece type. Knights gain most per square (eight is their whole
 # world), queens least (their raw counts are huge and mostly noise); pawns
 # score zero (their "mobility" is structure, handled above) and so do kings
@@ -167,21 +166,21 @@ KING_SHIELD_BONUS = 20
 # King-attacker pressure (middlegame only). For each of the up-to-eight squares
 # ringing a king that the enemy attacks, danger accrues; the penalty is that
 # count *squared* times this weight, so several attackers massing on the king
-# hurt far more than the same attackers scattered — which is exactly the blind
-# spot the game record exposed (the engine grabbed pawns while an enemy
-# queen+minor+rook assembled). Squared, not linear, because a mating attack is
-# a threshold phenomenon, not a sum of independent threats. Texel-fitted to 7
-# (`tune.py --only KING_ATTACKER_WEIGHT`), which improved held-out error — the
-# data wanted a stronger weight than the hand-set 3 it started from.
+# hurt far more than the same attackers scattered. That is the blind spot the
+# game record exposed: the engine grabbed pawns while an enemy queen, minor and
+# rook assembled against its king. Squared rather than linear, because a mating
+# attack is a threshold phenomenon and not a sum of independent threats.
+# Texel-fitted to 7 (`tune.py --only KING_ATTACKER_WEIGHT`), which improved
+# held-out error — the data wanted a stronger weight than the hand-set 3 it
+# started from.
 #
-# ponytail: `_king_zone_attack_count` costs ~17% NPS on a queens-on bench (it
-# was ~34% when first written as eight per-square `is_square_attacked` calls;
-# scanning outward from the attackers once, with an alignment pre-filter and a
-# prebuilt ring set, roughly halved that). The remaining cost is the price of
-# computing king-ring attacks on a list-of-lists board; a bitboard would make it
-# free but is a rewrite this project is not doing. If an SPRT still blames the
-# NPS, encode squares as ints to drop the per-step tuple allocation before
-# touching the metric itself.
+# Cost: `_king_zone_attack_count` takes ~17% NPS on a queens-on bench, down
+# from ~34% for the naive form of eight per-square `is_square_attacked` calls.
+# Scanning outward from the attackers once, with an alignment pre-filter and a
+# prebuilt ring set, roughly halved it. What remains is the price of computing
+# king-ring attacks on a list-of-lists board; a bitboard representation would
+# make it nearly free. The next cheap step, if the NPS ever has to come down
+# again, is encoding squares as ints to drop the per-step tuple allocation.
 KING_ATTACKER_WEIGHT = 7
 
 # --- Mop-up: converting a won pawnless endgame ---------------------------
@@ -189,8 +188,8 @@ KING_ATTACKER_WEIGHT = 7
 # that keeps the queen safe scores the same, so the search has no reason to
 # prefer the one that shrinks the enemy king's box. `_root_rng` then shuffles
 # among the equal-scored moves and the engine wanders until the 50-move rule
-# takes the win away — the "random moves into a draw against a weaker engine"
-# the bot actually did online.
+# takes the win away, which reads from the outside as the engine playing
+# random moves into a draw against a weaker opponent.
 #
 # The classical cure is two terms, and neither is about the position being
 # good; they are about making *progress* measurable. Drive the losing king to
@@ -441,13 +440,11 @@ def evaluate(gs: GameState) -> int:
     """
     Static evaluation of the position from White's perspective.
 
-    Combines raw material with piece-square table bonuses, plus the
-    positional refinements — a bishop-pair bonus, passed-pawn bonuses that grow as the
-    pawn advances, a king pawn-shield bonus, and a hard zero for positions
-    where neither side has enough material to mate (so the bot offers/
-    accepts draws sensibly online) — plus rook bonuses on
-    semi-open/open files and the 7th rank, and doubled/isolated pawn
-    penalties. Phase-sensitive terms (king tables, passed pawns, the pawn
+    Combines raw material with piece-square table bonuses, plus the positional
+    refinements: a bishop-pair bonus, passed-pawn bonuses that grow as the pawn
+    advances, a king pawn-shield bonus, a hard zero for positions where neither
+    side has enough material to mate, rook bonuses on semi-open/open files and
+    the 7th rank, and doubled/isolated pawn penalties. Phase-sensitive terms (king tables, passed pawns, the pawn
     shield) are *tapered*: blended between middlegame and endgame values by
     the fraction of non-pawn material remaining, so no single exchange can
     step the score discontinuously.
@@ -581,7 +578,7 @@ def evaluate(gs: GameState) -> int:
     for square_colour in black_bishop_squares:
         score += BAD_BISHOP_PENALTY * black_pawns_on[square_colour]
 
-    # Knight outposts: advanced, defended by one of our own pawns, and on a
+    # Knight outposts: advanced, defended by a friendly pawn, and on a
     # square no enemy pawn can ever attack.
     #
     # White pawns advance towards row 0 and Black's towards row 7, so a *white*
@@ -679,8 +676,8 @@ def evaluate(gs: GameState) -> int:
         # King-attacker pressure: how many of the squares ringing each king the
         # enemy controls, scored only against a king whose enemy still has a
         # queen (a mating attack without one is vanishingly rare at this
-        # strength, and the scan is not free). A surrounded enemy king helps us
-        # (+), a surrounded own king hurts (-).
+        # strength, and the scan is not free). A surrounded black king scores
+        # positive, a surrounded white king negative.
         if black_queen:
             w_danger = _king_zone_attack_count(
                 board, wk_row, wk_col, gs.black_pieces, False)
@@ -791,9 +788,9 @@ def _pawn_shield(
     Count friendly pawns sheltering a castled (or home-rank) king.
 
     Looks at the three files around the king and the two ranks directly in
-    front of it, counting at most one pawn per file — a pawn one step ahead
-    shields no better *and* no worse for our purposes than one two steps
-    ahead, but a doubled pawn must not count twice.
+    front of it, counting at most one pawn per file — one step ahead and two
+    steps ahead shelter the king equally as far as this term is concerned, but
+    a doubled pawn must not count twice.
 
     Parameters
     ----------

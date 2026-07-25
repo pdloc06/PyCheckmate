@@ -28,6 +28,17 @@ PYTHONPATH=. uv run --no-project -p pypy3.11 python -m engine.tools.tune     # T
 PYTHONPATH=. uv run --no-project -p pypy3.11 python -m engine.tools.build_book  # Rebuild books/book.json from a PGN corpus
 ```
 
+The `uv run` lines are identical on Windows; only the two Unix shell idioms
+change. In PowerShell, set `PYTHONPATH` as an environment variable rather than
+as a command prefix, and use `$env:` for the headless-GUI variable too:
+
+```powershell
+$env:PYTHONPATH = "."
+uv run --no-project python -m engine.tools.calibrate
+
+$env:SDL_VIDEODRIVER = "dummy"; uv run pytest tests/ -q
+```
+
 External tools these need: `stockfish` (`brew install stockfish`) and
 `fastchess` (built from source into `~/.local/bin`; `engine/tools/sprt.py` prints
 the recipe if it is missing). `tune.py` needs `quiet-labeled.epd` in
@@ -64,10 +75,10 @@ board  <-  movegen  <-  eval  <-  search
 
 Attack detection (`check_pins_checks()`, `is_square_attacked()`, `squares_safe_for_castle()`) lives here rather than in `movegen`, because pins and checks are properties of a position and `make_move` needs them to annotate check for SAN. That placement is what keeps the dependency one-way.
 
-**`engine/movegen.py`** — legal move generation, as a **free function taking a `GameState`**, not a method: `generate_legal(gs, for_ai=..., captures_only=...)`. Quiescence uses the `captures_only=True` form directly; a `generate_captures()` wrapper existed briefly and was deleted as dead code. Free functions are what let `board` stay ignorant of `movegen`; a mixin would have forced an import back the other way. There are **two parallel move pipelines**:
+**`engine/movegen.py`** — legal move generation, as a **free function taking a `GameState`**, not a method: `generate_legal(gs, for_ai=..., captures_only=...)`. Quiescence uses the `captures_only=True` form directly. Free functions are what let `board` stay ignorant of `movegen`; a mixin would have forced an import back the other way. There are **two parallel move pipelines**:
 
 - *UI path*: `generate_legal(gs)` returns `Move` objects; the game applies them only via `gs.make_move(move)`, which maintains `move_log`, `state_log`, repetition counts, and does a full Zobrist recompute. Undo via `unmake_move()`.
-- *AI path* (hot loop): `generate_legal(gs, for_ai=True)` returns 5-tuples `(start_row, start_col, end_row, end_col, move_type)` where type 0=normal, 1=castle, 2=en-passant, 3–6=promotion Q/R/B/N. Search executes them with `make_ai_move()`/`unmake_ai_move()`, which skip the logs, update the Zobrist key incrementally, and return a 5-tuple undo package `(captured_piece, old_enpassant, old_castle_rights, old_zobrist, old_halfmove_clock)`. `for_ai=True` still skips threefold hashing — the search layer handles repetition itself via `zobrist_history` — but `halfmove_clock` **is** maintained on this path. It was not until 2026-07-21, and the omission meant the search could not see the 50-move rule at all: in a won position with no progress move it scored +300 while the game drifted to a draw, and because equal-scored root moves get shuffled it did so by playing apparently random moves. `search` reads the clock in two places — a hard `DRAW_SCORE` at 100, and `_fade_toward_draw()`, which scales the static evaluation linearly to zero between half-move 40 and 100 so the search gets a gradient it can act on long before the limit. The fade is applied in the search, never inside `evaluate()`, because `_EVAL_CACHE` is keyed on the Zobrist key alone and `halfmove_clock` is not part of that key.
+- *AI path* (hot loop): `generate_legal(gs, for_ai=True)` returns 5-tuples `(start_row, start_col, end_row, end_col, move_type)` where type 0=normal, 1=castle, 2=en-passant, 3–6=promotion Q/R/B/N. Search executes them with `make_ai_move()`/`unmake_ai_move()`, which skip the logs, update the Zobrist key incrementally, and return a 5-tuple undo package `(captured_piece, old_enpassant, old_castle_rights, old_zobrist, old_halfmove_clock)`. `for_ai=True` still skips threefold hashing — the search layer handles repetition itself via `zobrist_history` — but `halfmove_clock` **is** maintained on this path. Omitting it means the search cannot see the 50-move rule at all: in a won position with no progress move it scores +300 while the game drifts to a draw, and because equal-scored root moves get shuffled it does so by playing apparently random moves. `search` reads the clock in two places — a hard `DRAW_SCORE` at 100, and `_fade_toward_draw()`, which scales the static evaluation linearly to zero between half-move 40 and 100 so the search gets a gradient it can act on long before the limit. The fade is applied in the search, never inside `evaluate()`, because `_EVAL_CACHE` is keyed on the Zobrist key alone and `halfmove_clock` is not part of that key.
 
 The two paths meet at `Move.from_ai_tuple(tuple, board)` / `Move.to_ai_tuple()`: an AI result must be converted to a `Move` and applied through `gs.make_move()` so animation/move-log/undo stay in sync — never apply `make_ai_move()` to the real game state. Both `make_ai_move` and `unmake_ai_move` must keep `white_pieces`/`black_pieces` sets exact (move generation iterates those sets, not the board); `tests/test_ai_interface.py` has a random-walk regression test for this.
 
@@ -81,7 +92,7 @@ The two paths meet at `Move.from_ai_tuple(tuple, board)` / `Move.to_ai_tuple()`:
 
 **`engine/pgn.py`** — PGN/SAN import (pure stdlib). SAN tokens are resolved by *matching* against `generate_legal()` rather than re-implementing rules; `game_from_pgn()` replays a full PGN into a `GameState` with an intact `move_log`. `looks_like_fen()` is the import screen's FEN-vs-PGN discriminator.
 
-**`engine/book.py`** — opening book (pure stdlib). A single dict probe on `gs.zobrist_key` returns a move strong games actually played, so `handle_go` in `uci.py` plays instantly without searching until we leave known theory (weighted-random among a position's book moves, so repeat opponents can't memorise our lines). The book (`books/book.json`, ~700 KB, committed) is built offline by `engine/tools/build_book.py` from the Lichess Elite Database and keyed by the same Zobrist key the search uses. Optional: with no `books/book.json`, `book_move` returns `None` and the engine just searches from move one. `in_book(key)` is the same probe without drawing a move — `analysis.py` uses it to tag reviewed moves as theory. It replaced a second, hand-written SAN table that used to live in `analysis.py` (deleted 2026-07-25, 92 lines): one book, one source of truth.
+**`engine/book.py`** — opening book (pure stdlib). A single dict probe on `gs.zobrist_key` returns a move strong games actually played, so `handle_go` in `uci.py` plays instantly without searching until we leave known theory (weighted-random among a position's book moves, so repeat opponents can't memorise our lines). The book (`books/book.json`, ~700 KB, committed) is built offline by `engine/tools/build_book.py` from the Lichess Elite Database and keyed by the same Zobrist key the search uses. Optional: with no `books/book.json`, `book_move` returns `None` and the engine just searches from move one. `in_book(key)` is the same probe without drawing a move — `analysis.py` uses it to tag reviewed moves as theory, rather than keeping a second hand-written table of opening lines: one book, one source of truth.
 
 **`engine/analysis.py`** — chess.com-style game review (pure stdlib). Scores are converted to win% (logistic curve) and each move is graded by win% loss: `best/excellent/good/inaccuracy/mistake/blunder` ladder plus `brilliant` (sound sacrifice, via a lightweight attacker-scan heuristic), `great_find` (only good move, verified by a second search excluding the best move), `missed_win`, `book` (a membership probe against the real `engine/book.py`), and `forced`. Tag string values double as `evaluate_icons/` file stems. `GameAnalysis` runs the whole-game loop on a daemon thread (one search per position; `evals[i]` = position before move i) and supports appending exploration moves mid-analysis; `search.search_position()` is the score-returning search variant it builds on.
 
@@ -165,10 +176,11 @@ PYTHONPATH=. uv run --no-project python -m engine.tools.sprt /tmp/baseline
   rate, which raises information per game.
 
 **Absolute strength** — `engine/tools/calibrate.py` plays Stockfish pinned to a
-requested Elo via `UCI_LimitStrength`, and brackets the level where we score
-50%. Use it after every milestone. It answers "how strong are we", which SPRT
-(a *relative* instrument) never can, and it is a foreign opponent, so unlike
-self-play it can see mistakes our own evaluation does not understand.
+requested Elo via `UCI_LimitStrength`, and brackets the level where the engine
+scores 50%. Use it after every milestone. It answers "how strong is this
+engine", which SPRT (a *relative* instrument) never can, and it is a foreign
+opponent, so unlike self-play it can see mistakes the engine's own evaluation
+does not understand.
 
 ### The clock-fidelity trap
 
@@ -191,7 +203,7 @@ That is why `engine/tools/sprt.py` defaults to `60+0`.
 The bot plays **rated** games (`challenge_mode: rated`, opponent bounds
 1800–2500 around the calibration). This is not a detail: the first 43 games
 were casual, so the rating never left Lichess's provisional 3000, matchmaking
-kept pairing us with ~2930 bots, and we lost 42 of 43 — which is very close to
+kept pairing it with ~2930 bots, and it lost 42 of 43 — which is very close to
 the exact arithmetic of a 795-Elo gap, and says nothing whatever about the
 engine. A casual bot cannot self-correct its own matchmaking.
 
@@ -201,8 +213,8 @@ version-stamped record to `~/.local/share/pycheckmate/game_analysis.jsonl`.
 `bot down` waits for the current game *and* the current analysis to finish
 before stopping. Records carry per-move centipawn loss, accuracy, and seconds
 actually spent (from the PGN's `%clk`), so ACPL, the
-inaccuracy/mistake/blunder ladder, per-phase breakdowns and "did we spend time
-where we went wrong" are all recoverable without re-searching.
+inaccuracy/mistake/blunder ladder, per-phase breakdowns and whether the clock
+was spent where the errors happened are all recoverable without re-searching.
 
 **Never average across `engine_version`.** That is the same error as the casual
 games, one level down: a mean over two different engines describes neither.

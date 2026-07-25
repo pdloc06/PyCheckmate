@@ -32,80 +32,77 @@ DEFAULT_DEPTH = 5
 DEFAULT_MOVETIME = 5.0  # seconds
 
 # Clock-aware time management. When the host sends clock fields instead of
-# explicit limits, we budget a slice of the remaining time for this one move
-# and let iterative deepening stop on the timer (`SearchTimeout`) rather than
-# on depth.
+# explicit limits, the adapter budgets a slice of the remaining time for this
+# one move and lets iterative deepening stop on the timer (`SearchTimeout`)
+# rather than on depth.
 #
 # The budget divides the remaining clock by an *estimate of the moves still to
-# play*, rather than by a constant. A constant divisor is what this used to do
-# (`remaining / 30`), and it has a subtle failure: dividing by a fixed number
-# decays geometrically, so the clock is never actually spent. Replaying the
-# bot's 16 online games showed it finishing *sixty-move*
-# games with 28-48% of its clock unused — it was effectively playing a faster
-# time control than the one it had been given, while blundering in positions
-# where more thought was available and simply not taken.
+# play*, rather than by a constant. A constant divisor is the obvious choice
+# and has a subtle failure: dividing by a fixed number decays geometrically,
+# so the clock is never actually spent. Under `remaining / 30`, replaying the
+# bot's first 16 online games showed it finishing *sixty-move* games with
+# 28-48% of its clock unused — effectively playing a faster time control than
+# the one it had been given, and blundering in positions where more thought
+# was available and simply not taken.
 #
-# The same replay says where that reclaimed time belongs. Grading every move
-# the bot has played puts 73% of its blunders, mistakes and missed wins in
-# moves 21-40 (8% and 7% error rates, against 1% in moves 1-20 where the
-# opening book answers for us). So the curve is aimed to peak across that
-# band: EXPECTED_GAME_MOVES is set past a typical game so the estimate stays
-# generous through it, and MIN_MOVES_TO_GO keeps the divisor sane afterwards.
+# Where the reclaimed time belongs is also a measured question, and the answer
+# moved once. Grading the first 16 games put 73% of the blunders, mistakes and
+# missed wins in moves 21-40 (8% and 7% error rates, against 1% in moves 1-20,
+# where the opening book supplies the reply), so EXPECTED_GAME_MOVES is set
+# past a typical game to keep the estimate generous across that band. Over 101
+# rated games, moves 16-30 remain the worst band (ACPL 29.5) and the extra
+# time did not fix them, while moves 46+ hold 47% of all blunders on 8-12% of
+# the clock. MIN_MOVES_TO_GO is derived from those games rather than guessed.
 #
-# That aim was half right. 101 rated games later, moves 16-30 are still the
-# worst band (ACPL 29.5) — the extra time did not fix them — while moves 46+
-# turned out to hold 47% of all our blunders on 8-12% of the clock. So the
-# floor below was re-derived from those games rather than guessed again.
+# The floor governs every move from 34 onward (past that,
+# EXPECTED_GAME_MOVES - moves_played has already fallen through it), so it
+# answers "given the game has lasted this long, how many of this side's moves
+# are still to come?". Across the 101 games that answer is strikingly *flat* —
+# median 21-28 and mean 24-33 whether asked at move 34, 46, 65 or 95 — so a
+# single constant is the right shape, and 18 was too small a value for it by
+# 40-55%.
 #
-# The floor is what governs every move from 34 onward (past that,
-# EXPECTED_GAME_MOVES - moves_played has already fallen through it), so it is
-# really an answer to "given the game has lasted this long, how many of our
-# moves are still to come?". Measured across the 101 games, that answer is
-# strikingly *flat* — median 21-28 and mean 24-33 whether you ask at move 34,
-# 46, 65 or 95. A single constant is therefore the right shape; 18 was simply
-# too small a value for it, by 40-55%.
+# Raising the floor looks like it should make the endgame poorer, since a
+# bigger divisor is a thinner slice. It does the opposite, because the clock
+# decays geometrically: spending 1/28 instead of 1/18 leaves 34% of the clock
+# alive after 30 moves where the smaller floor left 18%, and the larger
+# surviving clock more than repays the thinner slice. Simulated over a 90-move
+# 5+0 game, move 70 goes 0.58s -> 1.12s and move 90 goes 0.15s -> 0.52s. Moves
+# 1-30 are untouched (the floor does not bind yet); the time comes out of
+# moves 31-45, the second-cheapest band the review grades.
 #
-# Raising it looks like it should make the endgame *poorer* — a bigger divisor
-# is a smaller slice. It does the opposite, because the clock decays
-# geometrically: spending 1/28 instead of 1/18 leaves 34% of the clock alive
-# after 30 moves where the old floor left 18%, and the larger surviving clock
-# more than repays the thinner slice. Simulated over a 90-move 5+0 game, move
-# 70 goes 0.58s -> 1.12s and move 90 goes 0.15s -> 0.52s. Moves 1-30 are
-# untouched (the floor does not bind yet); the time comes out of moves 31-45,
-# the second-cheapest band we grade.
-#
-# 28 also lands just under LOW_CLOCK_MOVES_TO_GO (30) below, which turns the
-# old 18 -> 30 cliff at the low-clock tier into a nearly seamless step.
-EXPECTED_GAME_MOVES = 52  # our own moves; real games ran 26-67, averaging 45
+# 28 also lands just under LOW_CLOCK_MOVES_TO_GO (30) below, which makes the
+# step into the low-clock tier nearly seamless instead of a cliff.
+EXPECTED_GAME_MOVES = 52  # this side's moves; real games ran 26-67, mean 45
 MIN_MOVES_TO_GO = 28      # floor on the estimate once the game runs long
 
 # Two emergency tiers. Spending harder mid-game necessarily drains the clock
-# faster, which without a brake would flag a marathon game; these restore
-# exactly the survival the old constant divisor had (both rules reach move
-# ~124 of a 5+0 game). They deliberately trigger only on a genuinely low
-# clock: an earlier draft engaged below 60s, which in a 5+0 game meant it
-# started hoarding around move 35 — safe, and precisely inside the band where
-# the errors actually happen.
+# faster, which without a brake would flag a marathon game; these restore the
+# survival a constant divisor gave (both rules reach move ~124 of a 5+0 game).
+# They trigger only on a genuinely low clock, since a threshold as high as 60s
+# starts hoarding around move 35 of a 5+0 game — safe, and precisely inside
+# the band where the errors actually happen.
+#
 # They are expressed as *fractions of the starting clock*, not as absolute
 # seconds, and that detail is load-bearing. As absolutes (25s and 10s) they
-# sat at a fixed point on the wall clock but a moving point in the *game*: in
-# 5+0 the low tier engaged around move 60, in a 90-second test game around
+# sit at a fixed point on the wall clock but a moving point in the *game*: in
+# 5+0 the low tier engages around move 60, in a 90-second test game around
 # move 39 — inside the very band a change might be targeting. A self-play
-# match at any clock but the deployed one therefore measured different code
-# paths than the ones that ship, which is exactly how two overnight gates were
-# lost (see CLAUDE.md, "the self-play clock-fidelity trap").
+# match at any clock but the deployed one therefore measures different code
+# paths than the ones that ship, which is how two overnight gates were lost
+# (see CLAUDE.md, "the clock-fidelity trap").
 #
-# The fractions reproduce the old absolutes at the 5+0 they were tuned
-# against (25/300 and 10/300), so deployed behaviour there is unchanged;
-# 10+2 now scales with them instead of engaging twice as late.
+# The fractions reproduce those absolutes at the 5+0 they were tuned against
+# (25/300 and 10/300), so deployed behaviour there is unchanged, and 10+2
+# scales with them instead of engaging twice as late.
 LOW_CLOCK_FRACTION = 25.0 / 300.0
 LOW_CLOCK_MOVES_TO_GO = 30
 PANIC_CLOCK_FRACTION = 10.0 / 300.0
 PANIC_CLOCK_MOVES_TO_GO = 60
 
 # Used when the caller cannot say what the clock started at (the GUI, tests,
-# the self-play harness). Keeps their behaviour identical to the old
-# absolutes rather than making them guess.
+# the self-play harness), so those paths get the tuned 5+0 thresholds rather
+# than having to guess a starting clock.
 REFERENCE_CLOCK_SECONDS = 300.0
 
 # Time the engine never gets to use: Lichess round-trip, the bridge, and
@@ -127,14 +124,14 @@ PANIC_HARD_FACTOR = 2.5
 PANIC_CLOCK_DIVISOR = 8
 CLOCK_MAX_DEPTH = 64     # effectively unlimited: the clock is the real cap
 
-# Persistent transposition table: shared by
-# every `go` of the same game so each search starts warm from the previous
-# moves' results, and cleared on `ucinewgame`. Zobrist keys identify
-# positions absolutely, so entries stay valid as the game advances.
+# Persistent transposition table, shared by every `go` of the same game so
+# each search starts warm from the previous moves' results, and cleared on
+# `ucinewgame`. Zobrist keys identify positions absolutely, so entries stay
+# valid as the game advances.
 transposition_table: TTable = {}
 
 # Weighted-random source for opening-book picks. Unseeded, so each engine
-# process opens differently and a repeat opponent cannot memorise our lines.
+# process opens differently and a repeat opponent cannot memorise the lines.
 _book_rng = random.Random()
 
 # Clock this game started with, learned from the first `go` that carries clock
@@ -340,11 +337,11 @@ def parse_go_limits(tokens: list[str], white_to_move: bool,
 
     # *Any* explicit time budget — `movetime` as well as a clock — means the
     # timer is the intended stopping rule, so the depth must not silently cap
-    # it first. This used to apply only on the clock path, which left
-    # `go movetime 4000` searching to DEFAULT_DEPTH (5) and returning after
-    # ~450ms of its 4s. Lichess was unaffected (the bridge sends wtime/btime),
-    # but every movetime-driven test was measuring a depth-capped engine.
-    # DEFAULT_DEPTH now applies only when there is no time information at all.
+    # it first. Applying this to the clock path alone leaves `go movetime 4000`
+    # searching to DEFAULT_DEPTH (5) and returning after ~450ms of its 4s,
+    # which Lichess never sees (the bridge sends wtime/btime) but which makes
+    # every movetime-driven test measure a depth-capped engine. DEFAULT_DEPTH
+    # therefore applies only when there is no time information at all.
     if depth is None and movetime is not None:
         depth = CLOCK_MAX_DEPTH
 
@@ -399,12 +396,12 @@ def report_iteration(depth: int, score: int, nodes: int, elapsed: float,
     """
     Print one UCI `info` line for a completed deepening iteration.
 
-    Without these lines the engine is a black box: Lichess shows no evaluation,
-    and there is no way to tell from a real game what depth was reached or
-    whether the clock was being spent. Every offline diagnostic this project
-    has needed so far had to reconstruct that information by re-analysing the
-    finished PGN, which is both slow and unable to see what the engine
-    *actually* thought at the time.
+    Without these lines the engine is a black box: Lichess shows no
+    evaluation, and there is no way to tell from a real game what depth was
+    reached or whether the clock was being spent. The alternative is to
+    reconstruct that information by re-analysing the finished PGN, which is
+    both slow and unable to recover what the engine actually thought at the
+    time.
 
     Parameters
     ----------

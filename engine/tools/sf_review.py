@@ -1,31 +1,29 @@
 """
-Grade the bot's real games with Stockfish, not with ourselves.
+Grade the bot's real games with Stockfish rather than with this engine.
 
-An engine cannot grade itself. The retired `tm_replay`/`tm_allocate` pair
-scored the bot's games with *our own* search, which was useful for relative
-before/after comparisons but had a structural blind spot: it could not see a
-mistake our engine does not understand. If the engine misjudges a position, it
-misjudges it identically when playing and when grading, and the move looks
-fine both times.
+An engine cannot grade itself. Scoring its own games with its own search is
+useful for relative before/after comparisons but has a structural blind spot:
+it cannot see a mistake it does not understand. If the engine misjudges a
+position, it misjudges it identically when playing and when grading, and the
+move looks fine both times.
 
-Stockfish is an independent, far stronger referee, so its verdict is the
-one worth trusting about *how well we actually played*. This module drives
-a Stockfish subprocess over plain UCI (no new Python dependency — it reuses
-`UciEngineClient`), replays every PGN in the bot's game-record directory,
-and reports the same numbers Lichess shows: average centipawn loss, and
-counts of inaccuracies, mistakes and blunders.
+Stockfish is an independent and far stronger referee, so its verdict is the
+one worth trusting about how well a game was actually played. This module
+drives a Stockfish subprocess over plain UCI (no new Python dependency — it
+reuses `UciEngineClient`), replays every PGN in the bot's game-record
+directory, and reports the same numbers Lichess shows: average centipawn loss,
+and counts of inaccuracies, mistakes and blunders.
 
-The point is not to admire the numbers but to split them by engine version.
-Game records carry no version marker, so games are bucketed by file mtime
-against `--cut` — see the `lichess-game-records-version-cut` note for the
-timestamps.
+The point is not the numbers themselves but splitting them by engine version.
+Records written before version stamping carry no marker, so games are bucketed
+by file mtime against `--cut`.
 
     PYTHONPATH=. uv run --no-project python -m engine.tools.sf_review
     ... -m engine.tools.sf_review --depth 16 --cut "2026-07-19 14:45:10"
     ... -m engine.tools.sf_review --limit 2          # quick smoke run
 
-**Do not run a full pass while the bot is playing.** Stockfish will compete
-with the live engine for CPU and degrade the very games being collected.
+Do not run a full pass while the bot is playing: Stockfish will compete with
+the live engine for CPU and degrade the very games being collected.
 """
 import argparse
 import datetime
@@ -73,7 +71,7 @@ INACCURACY = 50
 MISTAKE = 100
 BLUNDER = 300
 
-# Lichess's win%/accuracy curves, so our numbers line up with the site's.
+# Lichess's win%/accuracy curves, so these numbers line up with the site's.
 WIN_PERCENT_SLOPE = 0.00368208
 ACCURACY_SCALE = 103.1668
 ACCURACY_DECAY = 0.04354
@@ -143,7 +141,7 @@ def win_percent(centipawns: int) -> float:
     Centipawns are not linear in *practical* value: the difference between
     +100 and +200 changes a game's outcome far more than the difference
     between +900 and +1000. Lichess maps them through a logistic curve before
-    grading, and matching that mapping is what makes our numbers comparable
+    grading, and matching that mapping is what makes these numbers comparable
     with the site's.
 
     Parameters
@@ -184,7 +182,7 @@ def move_accuracy(before: float, after: float) -> float:
     Lichess additionally weights each move by the local "volatility" of the
     position and blends a harmonic mean into the game total. This is the
     per-move curve only, so a game average computed from it runs slightly
-    higher than the site's for sharp games. Good enough to compare our own
+    higher than the site's for sharp games. That is good enough for comparing
     games against each other, which is what it is for.
     """
     loss = max(0.0, before - after)
@@ -335,20 +333,21 @@ def main() -> None:
             # Per-game ACPL is what Lichess prints, so this line can be
             # checked directly against the site's analysis of the same game.
             print(f'  {os.path.basename(path)[:44]:<44} [{era}] '
-                  f'us {sum(ours) / max(len(ours), 1):5.1f}  '
-                  f'opp {sum(theirs) / max(len(theirs), 1):5.1f}', flush=True)
+                  f'engine {sum(ours) / max(len(ours), 1):5.1f}  '
+                  f'opponent {sum(theirs) / max(len(theirs), 1):5.1f}',
+                  flush=True)
     except (EngineClientError, KeyboardInterrupt) as exc:
         print(f'\nstopped early: {exc}')
     finally:
         engine.close()
 
     print(f'\n=== Stockfish {args.depth}-ply verdict ===')
-    summarise(f'us, old TM ({games["old"]} games)', buckets['old'])
-    summarise(f'us, new TM ({games["new"]} games)', buckets['new'])
+    summarise(f'engine, before cut ({games["old"]} games)', buckets['old'])
+    summarise(f'engine, after cut  ({games["new"]} games)', buckets['new'])
     summarise('opponents (all games)', buckets['opp'])
-    print('\nLower ACPL is better. Compare the two "us" rows: that is the '
-          'time-management\nchange judged by an engine that has no stake in '
-          'our own evaluation being right.')
+    print('\nLower ACPL is better. Comparing the two engine rows is the '
+          'change under test,\njudged by a referee with no stake in this '
+          "engine's evaluation being right.")
 
 
 if __name__ == '__main__':

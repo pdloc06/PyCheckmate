@@ -1,11 +1,11 @@
 """
 Decide whether a change gains Elo, using SPRT instead of a fixed-size match.
 
-The v1 engine judged 5-20 Elo changes with 100-400 game matches, whose
-resolution is +-70 / +-35 Elo. That is not a strict test, it is an
-*undetectable* one: the answer was buried in the error bar before the first
-game was played, which is why a whole program of search tuning returned "~0
-net Elo, most of it unresolvable noise". The conclusion was never in the data.
+Judging a 5-20 Elo change with a 100-400 game match, whose resolution is
++-70 / +-35 Elo, is not a strict test but an *undetectable* one: the answer is
+buried in the error bar before the first game is played. A whole program of
+search tuning here was judged that way and returned "~0 net Elo, most of it
+unresolvable noise" — a conclusion that was never in the data to begin with.
 
 A Sequential Probability Ratio Test fixes the design rather than the sample
 size. Two hypotheses are stated up front -- H0 "the change is worth at most
@@ -29,7 +29,7 @@ easy to get subtly wrong:
 - the book is `books/uho_5000.epd`, a seeded 5,000-position sample of
   Stockfish's UHO_Lichess_4852_v1. Deliberately unbalanced human openings
   reduce the draw rate, which raises the information per game. Random N-ply
-  walks -- what v1 used -- do neither, and can start a game already lost.
+  opening walks do neither, and can start a game already lost.
 
 Usage: create a baseline to compare against, then run.
 
@@ -57,11 +57,11 @@ DEFAULT_BOOK = os.path.join(PROJECT_ROOT, 'books', 'uho_5000.epd')
 # 60+0 is a faithful scale model of the deployed 5+0, and picking it is not
 # arbitrary. Two separate things distort a scaled-down clock:
 #
-# 1. The hoarding tiers. These used to be absolute seconds, so shrinking the
-#    clock moved them to a different point in the *game* -- the trap that cost
-#    two overnight gates. They are now fractions of the starting clock
-#    (`uci.LOW_CLOCK_FRACTION`), so they scale correctly and no longer
-#    constrain the choice.
+# 1. The hoarding tiers. As absolute seconds they would move to a different
+#    point in the *game* whenever the clock shrank -- the trap that cost two
+#    overnight gates. They are fractions of the starting clock
+#    (`uci.LOW_CLOCK_FRACTION`), so they scale correctly and do not constrain
+#    the choice.
 # 2. `MOVE_OVERHEAD` + `CLOCK_RESERVE` (1.15s). These are *genuinely* absolute
 #    -- network latency does not shrink with the clock -- so they cannot be
 #    made relative, and they eat a growing share of a smaller clock:
@@ -92,7 +92,7 @@ DEFAULT_BETA = 0.05
 # with the game, which is exactly why the overrun did too.
 #
 # 2 keeps four processes at ~2.5 GB and also matches the CPU guidance in
-# CLAUDE.md, which already records that 3 saturates this M2's four performance
+# CLAUDE.md, which records that 3 saturates this machine's four performance
 # cores. Raise it only on a machine with more RAM, not more cores.
 DEFAULT_CONCURRENCY = 2
 
