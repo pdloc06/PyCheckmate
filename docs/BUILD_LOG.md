@@ -22,7 +22,7 @@ adapter that runs the same engine as a bot on Lichess.
 | Engine core | **Pure stdlib, zero dependencies** | Lets the engine run under PyPy |
 | Runtime accel | PyPy 3.11 subprocess | JIT gives a large speedup on the hot search loop; auto-detected, never required |
 | GUI | pygame-ce | Desktop game + review screen |
-| Tooling | uv, pytest, mypy (strict) | Reproducible env; 160 tests and a clean type check are the gates on every change |
+| Tooling | uv, pytest, mypy (strict) | Reproducible env; 159 tests and a clean type check are the gates on every change |
 | Deployment | lichess-bot bridge, macOS | Engine speaks UCI, so a standard bridge hosts it |
 | Measurement | Stockfish (referee), fastchess (SPRT) | An engine cannot grade itself: it misjudges a position identically when playing and when grading |
 
@@ -1279,7 +1279,7 @@ sharply the moment it runs out while the position is still complex.
 
 ## Testing & Validation
 
-**160 tests, plus strict mypy across 43 source files.** Both gate every change.
+**159 tests, plus strict mypy across 43 source files.** Both gate every change.
 
 | Method | What it proves | Result |
 |---|---|---|
