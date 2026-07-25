@@ -1,28 +1,28 @@
 """
 Measure the engine's actual playing strength against a calibrated opponent.
 
-This is the measurement the project spent its whole first life without, and
-every wrong conclusion traces back to its absence. The bot's Lichess games
-were all *casual*, so its rating never moved off the provisional 3000 — which
-in turn told Lichess matchmaking to pair it with the strongest bots on the
-site. It lost 42 of 43. That number says nothing about the engine: an 1800
-engine and a 2400 engine both lose ~100% against 2900 opposition, so the
-score cannot distinguish them, and no amount of analysis downstream can
-recover a signal the sample never contained.
+Without an absolute measurement, every conclusion about strength is guesswork.
+An early run of 43 Lichess games illustrates the failure: they were played
+*casual*, so the bot's rating never moved off the provisional 3000, which told
+Lichess matchmaking to pair it with the strongest bots on the site, and it
+lost 42 of 43. That number says nothing about the engine. An 1800 engine and a
+2400 engine both lose ~100% against 2900 opposition, so the score cannot
+distinguish them, and no downstream analysis can recover a signal the sample
+never contained.
 
 Stockfish solves this. With ``UCI_LimitStrength`` it plays at a *requested*
 Elo (roughly 1320-3190), which turns it into a ruler rather than an
-executioner. Bracketing the level where we score 50% gives a real number,
-with a real error bar, in an hour on one machine — no Lichess account, no
-rating volatility, no waiting a day for 43 games.
+executioner. Bracketing the level where this engine scores 50% gives a real
+number with a real error bar, in an hour on one machine — no Lichess account,
+no rating volatility, no waiting a day for 43 games.
 
     PYTHONPATH=. uv run --no-project python -m engine.tools.calibrate
     ... -m engine.tools.calibrate --levels 1400,1800 --games 10
 
 Read the output as a bracket, not a rating: with `--games 20` per level the
 95% band is roughly +-160 Elo, which is enough to tell 1500 from 2000 and
-nowhere near enough to tell 1800 from 1900. That is the correct resolution
-for the question being asked here ("what league are we in?").
+nowhere near enough to tell 1800 from 1900. That is the right resolution for
+the question it answers, which is what league the engine is in.
 """
 import argparse
 import math
@@ -109,7 +109,7 @@ def play_level(elo: int, games: int, movetime: float) -> tuple[float, int]:
     Returns
     -------
     tuple of (float, int)
-        Points scored by our engine, and games actually completed.
+        Points scored by this engine, and games actually completed.
     """
     command = resolve_engine_command() or [sys.executable, '-m', 'engine.uci']
     ours = UciEngineClient(command)

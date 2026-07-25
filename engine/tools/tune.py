@@ -1,8 +1,9 @@
 """
 Texel tuning: fit the evaluation's constants to real game outcomes.
 
-`docs/ENGINE_V2_PLAN.md` mistake M7 is that the evaluation carries ~34 hand-picked
-numbers and not one of them was ever fitted. This is the tool that fits them.
+The evaluation carries ~34 hand-picked constants — piece values, the bishop
+pair, outpost and passed-pawn bonuses, pawn-structure penalties. This is the
+tool that fits them to data instead.
 
 The method (Peter Osterlund's, hence "Texel") is one idea. Take a large set of
 positions whose games are known to have been won, drawn or lost. Squash each
@@ -20,45 +21,44 @@ construction. K sets how sharply centipawns convert to probability and is
 fitted once, before any weight is touched, because every later comparison
 depends on it.
 
-## Where the positions come from, and a mistake worth remembering
+Where the positions come from
+-----------------------------
 
 Texel tuning wants hundreds of thousands of positions. Fitting ~30 parameters
 on a small set will happily learn the noise in it, and the resulting numbers
-look like an improvement while being worth nothing — exactly the failure mode
-`CLAUDE.md` was written about.
+look like an improvement while being worth nothing — the failure mode the
+measurement rules in `CLAUDE.md` exist to prevent.
 
-Two things are therefore built in rather than optional:
+Two safeguards are therefore built in rather than optional:
 
-- **The split is by group, not by position.** Positions from one game are
+- *The split is by group, not by position.* Positions from one game are
   strongly correlated (same pawn structure, same material, same result), so a
   position-level split leaks the answer across it and makes validation error
   meaninglessly optimistic. A group is one contiguous block of the input file,
   where neighbouring lines come from the same game.
-- **A parameter change is only kept if it improves error on groups the fit has
-  never seen.** Training error always falls; that is what fitting does. Only
+- *A parameter change is only kept if it improves error on groups the fit has
+  never seen.* Training error always falls; that is what fitting does. Only
   the held-out number is evidence.
 
-This tool was first written to read only the bot's own PGNs, and on 127 games
--> **3,231 quiet positions** (about 111 per parameter) it produced pure noise:
-run to convergence, held-out error *rose* to 0.1401, worse than not tuning at
-all, and the values were chess nonsense — bishop below knight, outposts
-penalized, every passed-pawn bonus negative. Repeating across four splits gave
+The scale requirement is not a rule of thumb, and getting it wrong is silent.
+An earlier version of this tool read the bot's own PGNs, which on 127 games
+yielded 3,231 quiet positions — about 111 per parameter — and produced pure
+noise: run to convergence, held-out error *rose* to 0.1401, worse than not
+tuning at all, and the values were chess nonsense, with bishop below knight,
+outposts penalized and every passed-pawn bonus negative. Four splits gave
 -3.1%, -6.2%, +0.0% and -17.8%.
 
-The conclusion recorded here at the time was "re-run once the bot has played
-several hundred more games". **That was wrong**, and it is the more useful
-lesson of the two. Because the loader read PGNs, "we need more data" silently
-became "we need to play more games" — so the fix looked like eight days of
-waiting. Public labeled sets have existed for years, and a full 600-game run
-(~15k positions) would still have been ~50x short of what the method wants.
-Texel's own paper used 8.8M positions from 64,000 games.
+The tempting conclusion from that is "collect more games", and it is the wrong
+one. Because the loader read PGNs, "this needs more data" quietly became "this
+needs more games played", turning a solved problem into days of waiting; and
+even a 600-game run (~15k positions) would still have been ~50x short of what
+the method wants. Texel's own paper used 8.8M positions from 64,000 games.
+Public labeled sets have existed for years. When a tool appears to need data
+that is not available, check what its loader can read before collecting any.
 
-**When a tool seems to need data you do not have, check what its loader can
-read before you go and collect any.**
-
-The default input is now `quiet-labeled.epd` — 725,000 already-quiet positions
-labeled with game results, ~39 MB, no relation to our own games. It is not
-committed; fetch it once with:
+The default input is `quiet-labeled.epd` — 725,000 already-quiet positions
+labeled with game results, ~39 MB, unrelated to this engine's own games. It is
+not committed; fetch it once with:
 
     curl -Lo ~/.local/share/pycheckmate/quiet-labeled.epd \\
       https://raw.githubusercontent.com/KierenP/ChessTrainingSets/master/quiet-labeled.epd
@@ -68,12 +68,13 @@ a result: applying these values is a behavior change, and `PIECE_VALUES` is
 shared with the search's static exchange evaluation, so it moves move ordering
 as well as scoring. That needs an SPRT, not a held-out error number.
 
-## Reading the answer
+Reading the answer
+------------------
 
 One fit is a draw from a distribution, not a measurement. Run three or four
 `--seed` values and compare: if they disagree about *which way* a parameter
 should move, the fit is learning noise no matter how good the error looks.
-The bar this tool was built to clear is that the seeds agree.
+Agreement across seeds is the bar a result has to clear.
 
     printf '%s\\n' 1 2 3 4 | xargs -P 2 -I{} sh -c \\
       'PYTHONPATH=. uv run --no-project -p pypy3.11 python -m engine.tools.tune \\
@@ -115,13 +116,13 @@ EPD_BLOCK_SIZE = 512
 # getting right. The ceiling here is memory, not time: a `GameState` measures
 # 5.6 KB under PyPy (6.6 KB on CPython), so the full 725k file wants ~3.9 GB
 # while 200,000 costs ~1.1 GB and still gives ~5,100 training positions per
-# parameter. This machine has 8 GB, which is what caps parallel seeds at two.
+# parameter. On an 8 GB machine that caps parallel seeds at two.
 #
-# Swapping matters more than it looks. It does not announce itself as a memory
-# problem — it announces itself as whatever was being timed. The SPRT harness
-# lost a whole run to this, reading two engines that had each overrun a 60s
-# clock by three minutes; and if the bot is playing, a paging machine loses a
-# rated game outright, which is worse than any amount of shallow search.
+# Swapping matters more than it looks, because it does not announce itself as
+# a memory problem — it announces itself as whatever was being timed. The SPRT
+# harness lost a whole run to it, reading two engines that had each overrun a
+# 60s clock by three minutes; and a paging machine loses a rated game
+# outright, which is worse than any amount of shallow search.
 DEFAULT_EPD_LIMIT = 200_000
 
 # Fraction of *groups* held out. Groups, not positions: see the module docstring.
@@ -376,13 +377,13 @@ def parameters() -> list[Parameter]:
     The set of constants this tool fits.
 
     Piece-square tables are deliberately excluded. They are 384 more numbers,
-    and 8,700 positions cannot support fitting them — the tables would simply
-    memorize our own games. The scalars below are the terms whose values were
-    guessed outright.
+    and a set this size cannot support fitting them — the tables would simply
+    memorize the training positions. The scalars below are the terms whose
+    values were guessed outright.
 
-    `PIECE_VALUES` is included but only for the four pieces, and it is worth
-    knowing that it is shared with static exchange evaluation in the search:
-    changing it moves move ordering as well as scoring.
+    `PIECE_VALUES` is included, but only for the four pieces, and it is shared
+    with static exchange evaluation in the search: changing it moves move
+    ordering as well as scoring.
 
     Returns
     -------

@@ -55,7 +55,7 @@ def test_king_can_step_beside_blocked_enemy_pawn():
 
     After 1. e3 d5 2. Ke2 d4 the king may play Kd3: the black pawn on d4
     does not attack d3, and it shields d3 from the queen on d8. A missing
-    `break` in _is_square_attacked once let that ray pass through the pawn.
+    `break` in the attack scan lets that ray pass through the pawn.
     """
     gs = GameState.from_fen('rnbqkbnr/ppp1pppp/8/8/3p4/4P3/PPPPKPPP/RNBQ1BNR w kq - 0 3')
     king_moves = {

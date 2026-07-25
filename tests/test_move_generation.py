@@ -91,10 +91,11 @@ def test_en_passant_capture_resolves_a_check():
     Regression: a pawn that gives check by double-pushing can be captured en
     passant, and that capture is a legal check evasion even though it lands
     *behind* the checker rather than on its square. The check-evasion filter
-    keys on the destination square, so it used to delete this move — leaving the
-    engine unable to see (or replay) the only capture out of check. In a real
-    Lichess game that desynced the engine's board and it then played an illegal
-    move and lost. Cover both move pipelines (UI Move objects and AI tuples).
+    keys on the destination square, so a naive filter deletes this move and
+    leaves the engine unable to see (or replay) the only capture out of check.
+    In a rated Lichess game that desynchronised the engine's board, after which
+    it played an illegal move and lost. Covers both move pipelines (UI Move
+    objects and AI tuples).
 
     Position: White pawn on h4 has just gone h2-h4+, checking the Black king on
     g5; Black's g4 pawn must be allowed to take en passant onto h3.

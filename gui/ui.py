@@ -880,11 +880,11 @@ def _badge_font() -> pg.font.Font:
     """
     The badge font, loaded once.
 
-    `draw_badge` used to build this with `pg.font.SysFont` on every call — a
-    system font lookup and face load. The badges are drawn by the win,
-    stalemate and time-forfeit overlays, which run inside the main render loop
-    for as long as the end-of-game screen is up, so that was happening dozens
-    of times a second to draw a string that never changes.
+    Building it inside `draw_badge` would mean a `pg.font.SysFont` lookup and
+    face load on every call. The badges are drawn by the win, stalemate and
+    time-forfeit overlays, which run inside the main render loop for as long as
+    the end-of-game screen is up, so that would happen dozens of times a second
+    to draw a string that never changes.
 
     Returns
     -------

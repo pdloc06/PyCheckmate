@@ -84,11 +84,10 @@ def test_piece_sets_are_discovered():
     """
     Discovery finds the sets actually on disk, whatever they are named.
 
-    This used to name a second set explicitly, which made it a test of what
-    happened to be shipped rather than of the discovery mechanism -- and it
-    duly failed when that set was removed. It now asserts the shipped set is
-    found and that discovery reads the directory rather than returning a
-    hard-coded list.
+    Naming a specific optional set here would test what happens to be shipped
+    rather than the discovery mechanism, and would break the moment that set
+    was removed. This asserts instead that the shipped set is found and that
+    discovery reads the directory rather than returning a hard-coded list.
     """
     sets = graphics.list_piece_sets()
     assert 'standard' in sets, sets
@@ -100,10 +99,10 @@ def test_assets_load_from_any_working_directory(tmp_path, monkeypatch):
     """
     Assets resolve against the package, not the shell's current directory.
 
-    The loaders used to build `Path('pieces')` relative to the CWD, so the
-    game only started when launched from the repo root. Running the whole
-    load from an empty temp directory is what catches a regression back to
-    a relative path -- from the repo root, a broken path still works.
+    Building `Path('pieces')` relative to the CWD would mean the game only
+    starts when launched from the repo root. Running the whole load from an
+    empty temp directory is what catches a regression to a relative path, since
+    from the repo root a broken path still works.
     """
     monkeypatch.chdir(tmp_path)
 

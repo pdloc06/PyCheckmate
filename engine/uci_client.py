@@ -2,11 +2,11 @@
 Client side of the UCI protocol: run the engine as a separate process.
 
 The GUI must stay on CPython (pygame has no PyPy wheels), but the engine
-itself is pure stdlib, so it can run inside a PyPy interpreter where the
-JIT makes the search roughly 2x faster (and more at longer time controls).
-This module spawns `engine.uci` under the best interpreter it can find and
-talks to it over the same UCI text protocol that Lichess bridges use —
-so the GUI exercises exactly the code path the bot will.
+itself is pure stdlib, so it can run inside a PyPy interpreter, where the JIT
+is worth roughly 1.3x on the search (33.8k nodes/s against 42.9k) and about
+2.3x on move generation alone. This module spawns `engine.uci` under the best
+interpreter it can find and talks to it over the same UCI text protocol that
+Lichess bridges use, so the GUI exercises exactly the code path the bot does.
 
 The subprocess is kept alive between moves on purpose: PyPy's JIT compiles
 the hot search loops during the first searches, and later moves in the
@@ -23,8 +23,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 UCI_MODULE_ARGS = ['-m', 'engine.uci']
 
-# Grace period added on top of the search movetime before we declare the
-# engine unresponsive (protocol handshakes use it directly)
+# Grace period added on top of the search movetime before the engine counts as
+# unresponsive (protocol handshakes use it directly)
 RESPONSE_GRACE = 5.0
 
 # A fixed-depth analysis has no movetime to derive a deadline from, so the
@@ -203,8 +203,8 @@ class UciEngineClient:
         `bestmove`, which is all a player needs. An analyst needs the
         evaluation, so this keeps the last score reported before the engine
         committed to its move. Written for driving Stockfish as a reference
-        engine (`engine.tools.sf_review`), but it is plain UCI and works against
-        our own engine too.
+        engine (`engine.tools.sf_review`), but it is plain UCI and works
+        against this engine too.
 
         Parameters
         ----------
@@ -218,7 +218,7 @@ class UciEngineClient:
         -------
         tuple of (str, int, bool)
             `(best_move, score, is_mate)`. `score` is centipawns from the
-            **side to move's** perspective, or, when `is_mate` is True, the
+            *side to move's* perspective, or, when `is_mate` is True, the
             number of moves to mate (signed the same way). Callers must
             convert to a common perspective themselves.
 

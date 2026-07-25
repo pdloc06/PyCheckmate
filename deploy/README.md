@@ -6,6 +6,10 @@ script for that.
 
 ## Setup
 
+`setup.sh` and the `bot` control script are POSIX shell, so this path is
+macOS/Linux. On Windows, run them under WSL, or drive lichess-bot directly with
+the `config.yml` here — the engine itself is plain UCI and platform-neutral.
+
 ```bash
 git clone https://github.com/pdloc06/PyCheckmate.git
 cd PyCheckmate && uv sync
@@ -62,16 +66,16 @@ repo root. Two things happen automatically:
 
 Full operations manual, including the traps: [`docs/LICHESS_BOT.md`](../docs/LICHESS_BOT.md).
 
-## Known issue: the polyglot book shadows our own
+## Known issue: the polyglot book shadows the engine's own
 
-`config.yml` currently sets `polyglot.enabled: true` with `engines/komodo.bin`
-and `max_depth: 20`. lichess-bot consults that book **before** it asks the
-engine (`lib/engine_wrapper.py`, `get_book_move` at the top of `search`), so for
-the first ~39 plies of every game the polyglot book chooses the move and
-`books/book.json` — the 13,230-position book this project built for itself — is
-never reached.
+`config.yml` sets `polyglot.enabled: true` with `engines/komodo.bin` and
+`max_depth: 20`. lichess-bot consults that book **before** it asks the engine
+(`lib/engine_wrapper.py`, `get_book_move` at the top of `search`), so for the
+first ~39 plies of every game the polyglot book chooses the move and
+`books/book.json` — the 13,230-position book this project built for itself —
+is never reached.
 
-The engine's own book has therefore never been under test in rated play. To let
-it play, set `polyglot.enabled: false` here and re-run `setup.sh`. Left as-is
-for now because changing it changes what the bot plays, which is a measurement
-decision rather than a deployment one.
+The engine's own book has therefore never been under test in rated play. To
+let it play, set `polyglot.enabled: false` here and re-run `setup.sh`. It is
+left as-is because changing it changes what the bot plays, which is a
+measurement decision rather than a deployment one.

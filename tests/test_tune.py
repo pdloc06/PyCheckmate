@@ -95,8 +95,8 @@ def test_load_epd_samples_across_the_whole_file(tmp_path):
     # Blocks 0 and 3 of 6, so the second sample comes from the file's back half.
     assert [results[0] for _, results in groups] == [1.0, 1.0]
 
-    # Asking for more than half the blocks is where truncation used to hide:
-    # the stride collapsed to 1 and the sampler became `lines[:limit]`, so the
-    # tail stayed unreachable no matter which seed ran. Blocks 0, 1, 3, 4.
+    # Asking for more than half the blocks is where truncation hides: a
+    # stride-then-truncate sampler collapses to `lines[:limit]` here, leaving
+    # the tail unreachable no matter which seed runs. Blocks 0, 1, 3, 4.
     groups = load_epd(_write_epd(tmp_path, lines), limit=EPD_BLOCK_SIZE * 4)
     assert [results[0] for _, results in groups] == [1.0, 0.0, 1.0, 0.0]

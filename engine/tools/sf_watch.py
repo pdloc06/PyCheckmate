@@ -1,9 +1,9 @@
 """
 Analyse every finished bot game with Stockfish, automatically, as they arrive.
 
-The manual workflow was: run the bot for a day, stop it, then run
-`engine.tools.sf_review` over the whole record directory. That wastes the bot's own
-idle time -- between games the machine is doing nothing -- and it means the
+Grading by hand means running the bot for a day, stopping it, then running
+`engine.tools.sf_review` over the whole record directory. That wastes the bot's
+own idle time -- between games the machine is doing nothing -- and it means the
 analysis only exists when someone is around to start it.
 
 This daemon closes that gap. It watches the record directory, and whenever a
@@ -14,21 +14,21 @@ games, and the data is waiting rather than needing hours of catch-up.
 
 Two design points matter for an unattended run:
 
-- **It never competes with a live game.** A game in progress means lichess-bot
-  has our engine spawned as a subprocess; the watcher waits for that to clear
+- *It never competes with a live game.* A game in progress means lichess-bot
+  has the engine spawned as a subprocess; the watcher waits for that to clear
   before starting Stockfish, and Stockfish runs at low priority besides. The
-  whole reason `sf_review` carries a "do not run while the bot is playing"
-  warning is that CPU contention degrades the games being recorded.
-- **It is resumable and idempotent.** Which games are done is derived from the
+  reason `sf_review` carries a "do not run while the bot is playing" warning is
+  that CPU contention degrades the games being recorded.
+- *It is resumable and idempotent.* Which games are done is derived from the
   output file itself, so a crash, a reboot, or a second copy of the process
   costs at most one repeated game. There is no separate state file to fall out
   of sync.
 
 What it stores, per game: every move's centipawn loss, accuracy, and the
 seconds actually spent on it (Lichess writes `%clk` into the PGN, so the clock
-is free), plus the headers. That is deliberately raw -- ACPL, the
-inaccuracy/mistake/blunder ladder, accuracy%, per-phase breakdowns and
-"did we spend time where we went wrong" are all recoverable from it later
+is free), plus the headers. That is deliberately raw: ACPL, the
+inaccuracy/mistake/blunder ladder, accuracy%, per-phase breakdowns and whether
+the clock was spent where the errors happened are all recoverable from it later
 without re-running a single search.
 
     PYTHONPATH=. uv run --no-project python -m engine.tools.sf_watch
@@ -70,13 +70,13 @@ DEFAULT_DEPTH = 14
 
 POLL_SECONDS = 30
 
-# A live game means lichess-bot has spawned our engine. Matching the module
+# A live game means lichess-bot has spawned the engine. Matching the module
 # path is specific enough not to catch this watcher or an editor.
 ENGINE_PROCESS_PATTERN = 'engine.uci'
 
 # Wait this long after the bot goes idle before starting: a new game usually
 # follows quickly, and being half-way through a Stockfish search when it does
-# is exactly what we are avoiding.
+# is the contention this watcher exists to avoid.
 IDLE_GRACE_SECONDS = 20
 
 CLOCK_PATTERN = re.compile(r'\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]')
@@ -167,9 +167,9 @@ def log(message: str, log_path: str) -> None:
     Append one timestamped line to the watcher's log, and echo it to a terminal.
 
     `bot up` starts the watcher with stdout already redirected into
-    `log_path`, so printing unconditionally wrote every line twice. The
-    print is only useful when a human is watching, which is exactly what
-    `isatty()` tests.
+    `log_path`, so printing unconditionally would record every line twice. The
+    print is only useful when a human is watching, which is what `isatty()`
+    tests.
 
     Parameters
     ----------
@@ -207,7 +207,7 @@ def bot_is_playing() -> bool:
         # it during a live game is not.
         return True
     # pgrep matches this process too when it was started with the module path,
-    # so discount our own pid.
+    # so discount this pid.
     pids = {line for line in found.stdout.split() if line != str(os.getpid())}
     return bool(pids)
 

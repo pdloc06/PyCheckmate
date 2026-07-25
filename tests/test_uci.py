@@ -32,8 +32,8 @@ def test_budget_divides_clock_by_the_moves_still_expected():
 def test_budget_grows_as_the_game_goes_on():
     """The point of the moves-to-go estimate: with the same clock, a move
     deeper into the game gets a bigger share, because fewer moves remain to
-    spread it over. The old constant divisor did the opposite — it shrank
-    every move and left a third of the clock unspent at the end."""
+    spread it over. A constant divisor does the opposite: it shrinks every
+    move and leaves a third of the clock unspent at the end."""
     early = uci.clock_move_budget(180_000, 0, moves_played=5)
     late = uci.clock_move_budget(180_000, 0, moves_played=30)
     assert late > early
@@ -124,9 +124,9 @@ def test_movetime_beats_clock_fields():
     """An explicit movetime overrides any clock arithmetic, including the
     panic ceiling (hard == movetime: no extension on promised budgets).
 
-    The depth is left unlimited so the promised budget is what actually
-    stops the search. This assertion used to read DEFAULT_DEPTH, which meant
-    `go movetime 4000` stopped at depth 5 after ~450ms of its 4 seconds."""
+    The depth is left unlimited so the promised budget is what actually stops
+    the search. Reading DEFAULT_DEPTH here instead would mean `go movetime
+    4000` stopped at depth 5 after ~450ms of its 4 seconds."""
     tokens = ['movetime', '1500', 'wtime', '600000', 'winc', '5000']
     assert uci.parse_go_limits(tokens, True) == (uci.CLOCK_MAX_DEPTH, 1.5, 1.5)
 

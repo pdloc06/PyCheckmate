@@ -10,25 +10,28 @@ Perft exercises move generation + make/unmake only; the search benchmark
 exercises the full AI stack (ordering, evaluation, transposition table).
 Neither needs pygame, so the script runs on a bare interpreter.
 
-**Why this exists in its current form.** The natural way to judge an engine
-change is to play it against the old version and measure Elo — and for
-changes that alter *what the engine plays*, that is still the only honest
-test. But a self-play match is extraordinarily blunt: 100 games resolve
-nothing finer than about +/-70 Elo, and a night of them cannot separate a
-genuine 20-Elo gain from noise. Worse, `engine.tools.selfplay`'s ply cap means a
-faster engine often has nowhere to spend the speed at all (see the DEPTH
-comment there), so speed work can measure as zero however much it helps.
+Why the benchmark takes this form
+---------------------------------
 
-This benchmark is the answer for every change that is *meant to be
-score-neutral* — a faster evaluation, cheaper move generation, tighter
-pruning that provably cannot change a result. Two numbers matter:
+The natural way to judge an engine change is to play it against the previous
+version and measure Elo, and for changes that alter *what the engine plays*
+that remains the only honest test. But a match is a blunt instrument: 100
+games resolve nothing finer than about +/-70 Elo, and a night of them cannot
+separate a genuine 20-Elo gain from noise. `engine.tools.selfplay`'s ply cap
+compounds it, since a faster engine often has nowhere to spend the speed at
+all (see the DEPTH comment there), so speed work can measure as zero however
+much it helps.
 
-- **nodes** — how many positions the search had to visit. Perfectly
+This benchmark is the instrument for every change that is *meant to be
+score-neutral*: a faster evaluation, cheaper move generation, tighter pruning
+that provably cannot change a result. Two numbers matter:
+
+- *nodes* — how many positions the search had to visit. Perfectly
   deterministic: same position, same depth, same root order means the same
-  node count unless pruning or ordering genuinely changed. Immune to
-  machine load, so a 1% difference is real and readable in a single run.
-- **time** — wall clock, which is what actually buys depth online, but is
-  noisy and must never be read off a loaded machine.
+  node count unless pruning or ordering genuinely changed. Immune to machine
+  load, so a 1% difference is real and readable in a single run.
+- *time* — wall clock, which is what actually buys depth online, but is noisy
+  and must never be read off a loaded machine.
 
 Together they separate the two ways a change can help: fewer nodes for the
 same answer (better pruning) versus the same nodes in less time (faster

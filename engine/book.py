@@ -5,17 +5,17 @@ Built offline by `engine/tools/build_book.py` from a corpus of 2400+ rated
 games and shipped as `books/book.json`. At runtime this module is a single dict
 probe: given the position's Zobrist key — the same key the search already keeps
 — return a move to play *without searching at all*, or None to fall through to
-the search once we leave known theory.
+the search once the game leaves known theory.
 
 A position's book moves carry the weight (times played in the corpus) they were
 tallied with, and `book_move` picks among them weighted at random. That favours
-the mainline while still varying our openings from game to game, so a repeat
-opponent cannot simply memorise our reply.
+the mainline while still varying the openings from game to game, so a repeat
+opponent cannot simply memorise the reply.
 
-The book file is optional: with no `books/book.json` present, `book_move` always
-returns None and the engine just searches from move one, exactly as before.
+The book file is optional: with no `books/book.json` present, `book_move`
+always returns None and the engine searches from move one.
 
-Pure stdlib, like the rest of `engine/` — it must load under PyPi too.
+Pure stdlib, like the rest of `engine/` — it must load under PyPy too.
 """
 import json
 import random

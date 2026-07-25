@@ -39,9 +39,9 @@ KNIGHT_DELTAS: tuple[tuple[int, int], ...] = (
 
 # Precomputed attack geometry. Attack detection (`is_square_attacked`,
 # `check_pins_checks`) and sliding-move generation all walk rays outward from a
-# square, and all of them used to re-test `0 <= r < 8 and 0 <= c < 8` at every
-# step of every ray on every call. The board never changes shape, so the squares
-# along each ray can be enumerated once at import and simply walked afterwards.
+# square, and a naive implementation re-tests `0 <= r < 8 and 0 <= c < 8` at
+# every step of every ray on every call. The board never changes shape, so the
+# squares along each ray are enumerated once at import and walked afterwards.
 # `eval` and `search` already do this (`eval._MOBILITY_RAYS`,
 # `search._SEE_*_RAYS`); these tables extend it to `board` and `movegen`, the two
 # modules the search touches at every node. Purely an optimization — the squares
@@ -858,13 +858,12 @@ class GameState:
         `halfmove_clock`. It deliberately does NOT update `move_log` or
         `state_counts`; the search layer tracks repetitions via Zobrist keys.
 
-        `halfmove_clock` used to be skipped here too, on the reasoning that
-        the search only needed repetitions. That was wrong, and it cost real
-        games: with no halfmove clock the search cannot see the 50-move rule,
-        so in a won position with no progress move it happily scored +300
-        while the game drifted to a draw — and since equal-scored root moves
-        are shuffled, it did so by playing what looked like random moves. One
-        int in the undo package buys the search the whole rule.
+        The clock is easy to mistake for another log the search does not need,
+        but skipping it costs real games: without it the search cannot see the
+        50-move rule at all, so in a won position with no progress move it
+        scores +300 while the game drifts to a draw — and since equal-scored
+        root moves are shuffled, it does so by playing what look like random
+        moves. One int in the undo package buys the whole rule.
 
         Parameters
         ----------
@@ -1189,8 +1188,8 @@ class GameState:
                     else:
                         break
 
-        # Check for Knight attacks (they bypass pins). The old loop stored the
-        # knight delta alongside the square; it is just the square minus the king.
+        # Check for Knight attacks (they bypass pins). The delta is not stored
+        # alongside the square: it is just the square minus the king's.
         for end_row, end_col in _KNIGHT_ATTACKS[row][col]:
             if board[end_row][end_col] == enemy_knight:
                 in_check = True
@@ -1234,9 +1233,9 @@ class GameState:
             enemy_knight = WN
         enemy_is_black = white
 
-        # Walk the precomputed rays (see `_ATTACK_RAYS`): `i` still indexes
-        # `ALL_DIRECTIONS`, so the rook/bishop/pawn discrimination is unchanged,
-        # and `k == 0` is the adjacent square the old code recognised as `j == 1`.
+        # Walk the precomputed rays (see `_ATTACK_RAYS`). `i` indexes
+        # `ALL_DIRECTIONS`, which is what the rook/bishop/pawn discrimination
+        # below keys on, and `k == 0` is the square adjacent to the king.
         rays = _ATTACK_RAYS[row][col]
         for i in range(8):
             for k, (end_row, end_col) in enumerate(rays[i]):

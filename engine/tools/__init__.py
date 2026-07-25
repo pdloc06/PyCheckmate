@@ -3,8 +3,8 @@ Measurement and operations tooling: everything that *studies* the engine
 rather than being part of it.
 
 The split is not cosmetic. `engine/` proper is pure stdlib so that it runs
-under PyPy, where the JIT roughly doubles search speed, and so that the UCI
-subprocess can be hosted there. These modules are under no such constraint —
+under PyPy, where the JIT is worth ~1.3x on the search and ~2.3x on move
+generation, and so that the UCI subprocess can be hosted there. These modules are under no such constraint —
 they shell out to `stockfish` and `fastchess`, read game records, and are only
 ever run by hand or by the `bot` script.
 

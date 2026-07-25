@@ -43,19 +43,19 @@ from engine.tt import TT_EXACT, TT_LOWER, TT_UPPER, TTable
 
 # --- The 50-move rule, as the search sees it ----------------------------
 # 100 half-moves without a pawn move or capture is a draw. `make_ai_move`
-# now maintains `halfmove_clock`, so the search can finally see it.
+# maintains `halfmove_clock` on the AI path so the search can read it.
 #
-# A hard cut at 100 alone is not enough, and the reason is worth stating: at
-# depth 6 the search would not notice the rule until the clock was already at
-# 94, far too late to do anything about it. So the static evaluation is also
-# *faded toward a draw* as the clock climbs, which gives the search a gradient
-# it can act on many moves earlier — a +300 position that is 80 half-moves
-# stale scores well under +300, and a progress move that resets the clock
-# becomes visibly better than another shuffle.
+# A hard cut at 100 alone is not enough: at depth 6 the search does not notice
+# the rule until the clock is already at 94, far too late to do anything about
+# it. The static evaluation is therefore also *faded toward a draw* as the
+# clock climbs, which gives the search a gradient it can act on many moves
+# earlier — a +300 position that is 80 half-moves stale scores well under
+# +300, and a progress move that resets the clock becomes visibly better than
+# another shuffle.
 #
-# The fade deliberately starts late. Scaling from move one would distort
-# ordinary middlegame positions, where a 30-move maneuvering phase is normal
-# play and not a failure to progress.
+# The fade starts late by design. Scaling from move one would distort ordinary
+# middlegame positions, where a 30-move maneuvering phase is normal play and
+# not a failure to progress.
 HALFMOVE_DRAW_LIMIT = 100
 HALFMOVE_FADE_START = 40  # below this the clock has no effect at all
 
@@ -77,22 +77,22 @@ RFP_MARGIN = 120                  # per remaining ply
 FUTILITY_MAX_DEPTH = 2
 FUTILITY_MARGIN = (0, 150, 300)   # indexed by remaining depth
 
-# Delta pruning margin for quiescence (search-review stage G): a capture is
-# skipped when even winning the victim outright, plus this safety cushion for
-# positional swing, cannot lift the line back to alpha.
+# Delta pruning margin for quiescence: a capture is skipped when even winning
+# the victim outright, plus this safety cushion for positional swing, cannot
+# lift the line back to alpha.
 DELTA_MARGIN = 200
 
 HISTORY_EXEMPT_SCORE = 64         # history score that buys a shallower reduction
 
 # Late move reductions: quiet moves ordered past the first few are scouted
 # shallower, and only re-searched at full depth if the scout unexpectedly
-# beats alpha. The reduction is *log-scaled* (search-review stage I): the
-# deeper the node and the later the move, the less the ordering believes in
-# it, so the shallower its scout — ln(depth)·ln(index)/2.25 plies, the shape
-# every strong engine converged on. A move with a proven history record is
-# reduced one ply less: its past cutoffs have earned it a closer look. The
-# table is precomputed once; index 0 rows/columns stay 0 (never used — the
-# first moves are never reduced).
+# beats alpha. The reduction is *log-scaled*: the deeper the node and the
+# later the move, the less the ordering believes in it, so the shallower its
+# scout — ln(depth)·ln(index)/2.25 plies, the shape most strong engines
+# converge on. A move with a proven history record is reduced one ply less:
+# its past cutoffs have earned it a closer look. The table is precomputed
+# once; index 0 rows/columns stay 0 (never used — the first moves are never
+# reduced).
 LMR_MIN_DEPTH = 3
 LMR_MIN_MOVE_INDEX = 3
 LMR_TABLE: tuple[tuple[int, ...], ...] = tuple(
@@ -106,19 +106,18 @@ LMR_TABLE: tuple[tuple[int, ...], ...] = tuple(
 # Dynamic time management: how much of the budget may already be spent and
 # still allow another deepening iteration to start.
 #
-# This used to be 0.45, on the reasoning that an iteration costs ~3-5x the one
-# before it, so one started late would be aborted mid-search — "time spent,
-# nothing gained". The second half of that was true only because `_search_root`
-# then *discarded* an aborted iteration wholesale. It no longer does: root
-# moves are ordered best-first, so a partial pass either confirms the previous
-# best or replaces it with a move that outscored it one ply deeper, and both
-# beat stopping early.
+# The gate sits just short of the full budget because an aborted iteration is
+# not wasted work. `_search_root` orders root moves best-first and keeps
+# whatever a partial pass proved, so an interrupted iteration either confirms
+# the previous best or replaces it with a move that outscored it one ply
+# deeper. Both beat stopping early.
 #
-# Measured, the old value left a third of the clock unused — 58% of a 3s budget
-# and 69% of a 5s one actually spent. Since an aborted iteration now returns
-# real information, the only reason left to hold back is to avoid starting one
-# with so little left that it cannot finish even a single root move, so the
-# gate sits just short of the full budget.
+# A more cautious gate is the intuitive choice — an iteration costs roughly
+# 3-5x the one before it, so one started late will not finish — but it is the
+# wrong one here, and measurably so: at 0.45 the search left a third of its
+# clock unused (58% of a 3s budget and 69% of a 5s one actually spent). The
+# only reason left to hold back is to avoid starting an iteration with so
+# little time that it cannot finish even a single root move.
 SOFT_STOP_FRACTION = 0.9
 
 # Panic extension: when a completed iteration's score falls this many
@@ -128,41 +127,37 @@ SOFT_STOP_FRACTION = 0.9
 # abort moves out to the caller's hard limit (when one is given), letting
 # the search finish discovering what it started to see.
 #
-# This crude binary rule is better than it looks, and two attempts to improve
-# on it were measured and dropped. Scored (by the since-retired `tm_replay`)
-# against the
-# bot's real games — how much longer it thinks on positions it actually
-# blundered versus positions it played well — this rule gets 1.34x. Making
-# the response continuous *and* adding a root best-move stability signal got
-# 1.11x; keeping only the continuous part plus an early-exit discount for
-# settled searches got 1.36x, indistinguishable from doing nothing.
+# A binary rule looks crude next to a continuous response, but it measures
+# better. Scored against the bot's real games — how much longer the engine
+# thinks on positions it blundered versus positions it played well — this rule
+# reaches 1.34x. A continuous response combined with a root best-move
+# stability signal reached 1.11x, and the continuous part plus an early-exit
+# discount for settled searches reached 1.36x, indistinguishable from doing
+# nothing.
 #
-# The reason the stability signal backfired was recorded as: in quiet endgames
-# the root best move flaps between moves of *identical* score, so it reads as
-# maximally unstable exactly where there is least to think about, while a sharp
-# position the engine happens to see clearly reads as calm.
-#
-# **That is no longer true, and the fix was accidental.** Ties cannot displace
-# the incumbent any more: `_search_root` compares with a strict `score >
-# best_score` and searches the previous iteration's best move first, so an
-# equal-scoring rival is examined second and loses the comparison. Re-measured
-# over 12 positions and 84 iteration transitions:
+# The stability signal failed in that pairing for a specific reason: at the
+# time, equal-scored root moves could displace the incumbent, so in quiet
+# endgames the best move flapped between moves of *identical* score and read
+# as maximally unstable exactly where there was least to think about.
+# `_search_root` now compares with a strict `score > best_score` and searches
+# the previous iteration's best move first, so an equal-scoring rival is
+# examined second and loses the comparison. Over 12 positions and 84 iteration
+# transitions:
 #
 #   quiet positions   2% best-move change rate,  0 equal-score changes
 #   sharp positions  24% best-move change rate,  0 equal-score changes
 #
-# The flapping the old note describes is now literally zero, and the signal
-# discriminates 12x in the *right* direction. That is what
-# STABILITY_GATE_STEP below is built on. Two lessons kept: a measured negative
-# result is only valid while the code it measured still exists, and the reason
-# a thing failed is worth writing down precisely, because it is the only way to
-# notice later that the reason has evaporated.
+# Zero flapping, and the signal discriminates 12x in the right direction,
+# which is what STABILITY_GATE_STEP below is built on. A negative result is
+# only valid while the code that produced it still exists, so the reason a
+# measurement failed is worth recording precisely: it is the only way to
+# notice later that the reason has gone away.
 PANIC_SCORE_DROP = 60
 
 # Best-move stability: how much of the soft gate to give back when successive
 # iterations keep returning the same root move. A settled search has nothing
 # left to discover, and every second returned here is a second the endgame
-# gets instead — which is where 47% of our blunders live.
+# gets instead — the phase holding 47% of the engine's blunders.
 #
 # The gate slides from SOFT_STOP_FRACTION down by one step per consecutive
 # stable iteration, so 0.9 -> 0.8 -> 0.7 -> 0.6 -> 0.5. The floor is half the
@@ -178,15 +173,15 @@ PANIC_SCORE_DROP = 60
 #   quiet      100.3%   71.9%     <- 28 points of clock handed back
 #   sharp      100.4%   95.5%     <-  5 points
 #
-# Which is the whole point: it takes time from positions with nothing left to
-# find and leaves sharp ones alone. Note this is invisible to
-# `engine.tools.bench`, which searches to a fixed depth on a 600s budget, so
-# the gate never binds there and node counts stay identical. Real games are
-# the only place this shows up.
+# Which is the point: it takes time from positions with nothing left to find
+# and leaves sharp ones alone. This is invisible to `engine.tools.bench`,
+# which searches to a fixed depth on a 600s budget, so the gate never binds
+# there and node counts stay identical. Real games are the only place it
+# shows up.
 STABILITY_GATE_STEP = 0.1
 STABILITY_MAX_STEPS = 4
-# Shallow iterations agree with each other far too easily to mean anything;
-# the change rates above were measured on real depths, not on depth 2.
+# Shallow iterations agree with each other too easily to mean anything; the
+# change rates above were measured at real depths, not at depth 2.
 STABILITY_MIN_DEPTH = 4
 
 # Aspiration windows: from this depth on, re-search around the previous
@@ -392,7 +387,7 @@ def search_position(
         Absolute time ceiling in seconds for the *panic extension*: when an
         iteration's score collapses (see PANIC_SCORE_DROP), the search may
         keep thinking past the soft limit up to this ceiling. Omitted or
-        not above `time_limit`, panic changes nothing — old behavior.
+        not above `time_limit`, the panic extension has no effect.
     on_iteration : callable, optional
         Called after every completed deepening iteration with
         ``(depth, score, nodes, elapsed_seconds, best_move)``. This is how
@@ -802,13 +797,13 @@ def _negamax(
             gs.halfmove_clock)
 
     # Reverse futility pruning: standing far enough above beta that no
-    # reply within this depth plausibly drags us back below it.
+    # reply within this depth plausibly drags the score back below it.
     if (static_eval is not None and depth <= RFP_MAX_DEPTH
             and beta < MATE_THRESHOLD
             and static_eval - RFP_MARGIN * depth >= beta):
         return static_eval - RFP_MARGIN * depth
 
-    # Null-move pruning: if skipping our turn still fails high, prune.
+    # Null-move pruning: if forfeiting the move still fails high, prune.
     # Avoided in check and in pawn-only endings where zugzwang is common.
     if depth >= 3 and not in_check and beta < MATE_THRESHOLD and _has_major_material(gs):
         null_undo = gs.make_null_move()
@@ -866,8 +861,8 @@ def _negamax(
             # re-search that establishes its exact score.
             #
             # Late move reduction rides on the same scout: a quiet move
-            # ordered late (not a capture, promotion, killer, and not while we
-            # are in check) is unlikely to be best, so its scout runs
+            # ordered late (not a capture, promotion, killer, and not while
+            # in check) is unlikely to be best, so its scout runs
             # shallower — by the log-scaled amount from LMR_TABLE, minus one
             # ply for a move whose history record has earned it a closer look,
             # and never into the quiescence boundary (the scout keeps at least
@@ -935,7 +930,7 @@ def _negamax(
         # Depth-preferred replacement with aging: keep a deeper result from the
         # current search, but always overwrite an entry left by an earlier move
         # (a stale generation) so a game-long table stays fresh rather than
-        # pinning shallow results from positions we will never revisit.
+        # pinning shallow results from positions the game never revisits.
         existing = info.tt.get(key)
         if (existing is None or existing[4] != info.generation
                 or depth >= existing[0]):
@@ -972,7 +967,7 @@ def _quiescence(gs: GameState, alpha: int, beta: int, ply: int, info: SearchInfo
     info.nodes += 1
     info.check_time()
 
-    # Transposition-table probe (search-review stage G): quiescence visits
+    # Transposition-table probe: quiescence visits
     # the bulk of all nodes, and many were already settled — by a real
     # depth >= 1 search of this position, or by an earlier quiescence pass.
     # Every stored entry's depth is at least the 0 this node searches at,
@@ -1050,7 +1045,7 @@ def _quiescence(gs: GameState, alpha: int, beta: int, ply: int, info: SearchInfo
             gs.unmake_ai_move(move, undo)
 
         if score >= beta:
-            # Store the fail-high as a depth-0 lower bound (stage G), under
+            # Store the fail-high as a depth-0 lower bound, under
             # the same replacement rule as the main search: never displace a
             # deeper entry from the current generation.
             if -MATE_THRESHOLD < beta < MATE_THRESHOLD:
@@ -1063,7 +1058,7 @@ def _quiescence(gs: GameState, alpha: int, beta: int, ply: int, info: SearchInfo
             alpha = score
             best_move = move
 
-    # Store the settled result (stage G): an exact score if some capture
+    # Store the settled result: an exact score if some capture
     # raised alpha, otherwise an upper bound. Mate scores stay out of the
     # table (ply-relative), matching the main search.
     if -MATE_THRESHOLD < alpha < MATE_THRESHOLD:
