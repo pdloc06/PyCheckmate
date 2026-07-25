@@ -14,6 +14,7 @@ that surface have any opaque pixels in it".
 """
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -80,9 +81,19 @@ def test_every_piece_set_renders(piece_set):
 
 
 def test_piece_sets_are_discovered():
-    """The pieces/ directory holds real sets, not just the config fallback."""
+    """
+    Discovery finds the sets actually on disk, whatever they are named.
+
+    This used to name a second set explicitly, which made it a test of what
+    happened to be shipped rather than of the discovery mechanism -- and it
+    duly failed when that set was removed. It now asserts the shipped set is
+    found and that discovery reads the directory rather than returning a
+    hard-coded list.
+    """
     sets = graphics.list_piece_sets()
-    assert 'standard' in sets and 'neo' in sets, sets
+    assert 'standard' in sets, sets
+    assert sets == sorted(p.name for p in Path('pieces').iterdir()
+                          if p.is_dir() and not p.name.startswith('.')), sets
 
 
 def test_assets_load_from_any_working_directory(tmp_path, monkeypatch):
