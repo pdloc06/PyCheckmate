@@ -22,7 +22,7 @@ adapter that runs the same engine as a bot on Lichess.
 | Engine core | **Pure stdlib, zero dependencies** | Lets the engine run under PyPy |
 | Runtime accel | PyPy 3.11 subprocess | JIT gives a large speedup on the hot search loop; auto-detected, never required |
 | GUI | pygame-ce | Desktop game + review screen |
-| Tooling | uv, pytest, mypy (strict) | Reproducible env; 126 tests and a clean type check are the gates on every change |
+| Tooling | uv, pytest, mypy (strict) | Reproducible env; 160 tests and a clean type check are the gates on every change |
 | Deployment | lichess-bot bridge, macOS | Engine speaks UCI, so a standard bridge hosts it |
 | Measurement | Stockfish (referee), fastchess (SPRT) | An engine cannot grade itself: it misjudges a position identically when playing and when grading |
 
@@ -32,12 +32,17 @@ strangers. A secondary goal became just as important: learn to **measure**
 engine changes honestly, because most of the interesting failures in this
 project were measurement failures, not coding failures.
 
-**Scale.** ~11,600 lines total; ~6,400 in `engine/`, of which `move_finder.py`
-(search, 1,651 lines) and `chess_engine.py` (rules, 1,642 lines) are the core.
-Roughly a sixth of `engine/` is measurement tooling rather than chess.
+**Scale.** ~14,600 lines of Python; ~8,500 in `engine/`, of which `search.py`
+(1,341 lines) and `board.py` (1,311) are the core, plus ~2,500 lines of tests.
+Roughly a third of `engine/` is measurement tooling rather than chess.
+(`search.py` and `board.py` were named `move_finder.py` and `chess_engine.py`
+until the 2026-07-20 package split; earlier entries below use the old names.)
 
-**Where it stands.** ~2133 Elo, calibrated against Stockfish; playing rated
-games on Lichess with every game automatically graded by an independent engine.
+**Where it stands.** ~2300 Elo calibrated against Stockfish (2026-07-24), and
+~2200 in Lichess rapid over 113 rated games, with every game graded
+automatically by an independent engine. Rapid is the number to quote: blitz
+performs ~150 points lower, and averaging the two pools describes neither
+(see Key Takeaway 9).
 
 ---
 
@@ -61,7 +66,7 @@ The hot loop cannot afford the bookkeeping the UI needs, and the UI cannot work
 without it. Keeping them separate — and converting between them at exactly one
 seam (`Move.from_ai_tuple`) — is what makes both fast and correct.
 
-### Search (`engine/move_finder.py`)
+### Search (`engine/search.py`)
 Built up incrementally, each piece measured before it was kept:
 
 | Technique | Purpose |
@@ -97,8 +102,13 @@ measurement story.
 `analysis.py` — chess.com-style move grading (blunder/mistake/brilliant ladder
 via win% loss). `pgn.py` — SAN import by *matching* against legal moves rather
 than re-implementing rules. `uci.py`/`uci_client.py` — the engine-as-a-process
-pair. `bench.py`, `abtest.py`, `selfplay.py`, `tm_replay.py`, `tm_allocate.py` —
-the measurement toolkit, which grew to five modules for good reason.
+pair. `book.py` — the opening book, a single Zobrist-keyed dict probe. Under
+`engine/tools/`: `bench.py`, `sprt.py`, `calibrate.py`, `selfplay.py`,
+`sf_review.py`, `sf_watch.py`, `tune.py`, `build_book.py` — the measurement
+toolkit, which grew this large for good reason. (An earlier generation,
+`abtest.py`/`tm_replay.py`/`tm_allocate.py`, was retired on 2026-07-20 once
+`sprt.py` and `sf_watch.py` superseded it; the entries below were written while
+it was still live.)
 
 ---
 
@@ -1269,7 +1279,7 @@ sharply the moment it runs out while the position is still complex.
 
 ## Testing & Validation
 
-**126 tests, plus strict mypy across 34 source files.** Both gate every change.
+**160 tests, plus strict mypy across 43 source files.** Both gate every change.
 
 | Method | What it proves | Result |
 |---|---|---|
@@ -1277,9 +1287,9 @@ sharply the moment it runs out while the position is still complex.
 | **Random-walk make/unmake** | `white_pieces`/`black_pieces` sets stay exact through thousands of random moves | Passing — guards the subtlest class of bug in the codebase |
 | **Node-count reproducibility** | The measurement method itself still works | Passing — protects the seeded-RNG invariant |
 | **Self-play smoke test** | Whole games hold together over the real UCI round-trip; referee rejects illegal moves | Passing |
-| **A/B self-play matches** (`abtest.py`) | Strength changes, 400 games ≈ ±35 Elo | Used to reject LMP (−60/−24 Elo) |
-| **Blunder replay** (`tm_replay.py`) | Where the engine actually loses, from real games | 73% of errors in moves 21–40 |
-| **Allocation probe** (`tm_allocate.py`) | Whether a time rule spends more where games were lost | Rejected the stability heuristic (1.11x vs 1.34x) |
+| **A/B self-play matches** (`abtest.py`, *retired 2026-07-20 for `sprt.py`*) | Strength changes, 400 games ≈ ±35 Elo | Used to reject LMP (−60/−24 Elo) |
+| **Blunder replay** (`tm_replay.py`, *retired for `sf_watch.py`*) | Where the engine actually loses, from real games | 73% of errors in moves 21–40 |
+| **Allocation probe** (`tm_allocate.py`, *retired; question closed 2026-07-25*) | Whether a time rule spends more where games were lost | Rejected the stability heuristic (1.11x vs 1.34x) |
 | **Live Lichess play** | Everything, against real opponents | Deployed and playing |
 
 **Measurement instruments** (the part that took longest to get right):
@@ -1356,6 +1366,21 @@ averaged 6.8 ACPL.
   blunders were our own king), so the term is attacker count on the king ring,
   not pawn shelter. Verified net of its ~17% NPS cost. See the 2026-07-23 log
   entry.
+- **Endgame evaluation — passed-pawn races and when to trade into a pawn
+  ending.** A live strength weakness, not a bug, surfaced by rated game
+  `JvxRHGJa` (2026-07-24, lost to GNUPassant). From
+  `5Q2/8/2p1q1k1/2P5/3P2pp/8/1r4PK/5R2 w` the engine played `Qd6`, trading
+  queens into a rook-and-pawn ending; Stockfish@24 scores that **−2.52** against
+  **−0.41** for keeping queens on with `Qf4` — a two-pawn swing that lost the
+  game. The engine **still chooses `Qd6` at full depth**, so it is the static
+  evaluation, not the horizon effect: it overvalues its own blockade-able c/d
+  passers and undervalues Black's connected, far-advanced g+h passers sitting
+  next to White's king. The later moves that looked like blunders (`59.Ra1`,
+  `70.Ra1` hanging the rook) were already-lost positions and in-game time
+  pressure — at a clean 3s search the engine finds Stockfish's top move there.
+  Candidate fix: a passed-pawn term scaling with rank and king proximity, and a
+  signal discouraging trades into a worse pawn structure — validated by SPRT the
+  way king safety was, not merged on intuition.
 - Incremental evaluation, updating material/PST deltas inside make/unmake
   instead of rescanning — removes the 22% evaluation slice at its root. (The
   2026-07-23 ray-table work took ~16% off the *rest* of the search first, which
@@ -1365,6 +1390,32 @@ averaged 6.8 ACPL.
 - ~~Opening book owned by the engine rather than the bridge.~~ **Done
   (2026-07-24):** `books/book.json`, 13,230 positions from the Lichess Elite
   Database, Zobrist-keyed, weighted-random. See the 2026-07-24 log entry.
+- **Let the engine's own book actually play — it has never been tested.**
+  Found 2026-07-25 while capturing the bot's config into `deploy/`. The book
+  was built, committed and shipped, and then measured *nothing*, because the
+  bridge answers first: lichess-bot's `config.yml` sets `polyglot.enabled:
+  true` with `engines/komodo.bin` and `max_depth: 20`, and
+  `lib/engine_wrapper.py` calls `get_book_move` at the top of its search — if
+  that returns a move, the engine is never asked. `max_depth: 20` is 39 plies,
+  so for the entire opening of every rated game the *Komodo* book chose the
+  move and `books/book.json` was never probed.
+
+  This is the same class of error as the casual-games trap and the scaled test
+  clock, and it is the third time it has appeared: **a measurement that
+  silently never exercised the thing it was supposed to measure.** The
+  2026-07-24 entry's closing line — "its payoff will show in real games, not
+  the ruler" — was wrong in a way nothing in the game records could reveal,
+  because a shadowed book and a useless book produce identical evidence. What
+  would have caught it is one question asked before collecting anything: *by
+  what path does this code get executed in the thing I am about to measure?*
+  The book was verified end-to-end under `python -m engine.uci`, which is
+  exactly the path lichess-bot bypasses.
+
+  Fix is one line — `polyglot.enabled: false` in `deploy/config.yml` — but it
+  changes what the bot plays, so it is a measurement decision and is left
+  deliberately unflipped rather than quietly changed. Whoever picks this up:
+  flip it, take a fresh version cut, and the book finally gets its own answer.
+  Documented in `deploy/README.md`.
 
 **What "done" looks like.** The engine plays rated blitz unattended without
 crashing, flagging, or hanging pieces to the horizon effect, at a stable rating
@@ -1437,6 +1488,35 @@ letting the rated deployment produce a public Lichess rating to match it.
    out of 4.8 million — undetectable by watching games, unhittable by
    hand-written tests, found instantly by one number that had a known correct
    value. Since then, every subsystem got an exact-value test if one existed.
+
+9. **The ceiling is the language, and it shows up as a time-control gap.**
+   113 rated games on `c2f0117` score 0.513 overall, but Lichess rates blitz and
+   rapid in separate pools and the two describe different engines: rapid
+   performs **2214-2235**, blitz **2027-2084**. That is a **~160 Elo gap between
+   10+x and 5+x**, roughly double the normal cost of halving a time control, and
+   it is concentrated in the middlegame (blitz ACPL 28.3 against 22.3, blunder
+   rate 1.4% against 0.6%) — the phase where the branching factor is widest and
+   depth is worth the most.
+
+   The tempting read is a time-management bug, and it is wrong. Four checks
+   across 7,163 graded moves all came back negative: the clock is never in
+   trouble (minimum remaining is a median 72s of a 300s game, one time forfeit
+   in 113); the blunder rate is *flat* against fraction of budget spent
+   (1.3/1.0/0.5/1.2/1.1% across quintiles); the 52 critical blunders used **85%**
+   of their budget against 68% on clean moves, so they were the opposite of
+   rushed; and games containing one score 0.486 against 0.474 for games without
+   — no predictive power at all. The late-game moves that look instant are
+   mate-score breaks in already-decided positions: in *contested* late positions
+   the sub-second moves blunder at 0.6%.
+
+   So the engine is not misplaying its clock. It is depth-starved, and the
+   reason is that CPython evaluates a few hundred thousand nodes per second
+   where a C engine does tens of millions. Every Elo the search wins has to be
+   bought back out of nodes — this is the same wall takeaway 6 hit from the
+   other side, where the "obvious" bitboard rewrite turned out to be a C win
+   that Python cannot collect. **For the README: the honest framing of this
+   project's strength is a rapid-time-control number, and the language is the
+   binding constraint on the rest.**
 
 ---
 
