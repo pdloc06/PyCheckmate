@@ -10,7 +10,8 @@ Built as a learning project, so the code is heavily commented and the
 
 ![Python](https://img.shields.io/badge/python-3.14-3776ab?style=flat-square)
 ![Engine dependencies](https://img.shields.io/badge/engine%20dependencies-0-1baf7a?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-160%20passing-1baf7a?style=flat-square)
+![Runtime](https://img.shields.io/badge/runs%20on-CPython%20or%20PyPy-4a3aa7?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-159%20passing-1baf7a?style=flat-square)
 ![mypy](https://img.shields.io/badge/mypy-strict-2a78d6?style=flat-square)
 ![Lichess](https://img.shields.io/badge/lichess%20rapid-~2200-eda100?style=flat-square)
 
@@ -207,7 +208,7 @@ confident, well-formatted, meaningless number.
 ## Development
 
 ```bash
-uv run pytest tests/ -q                                     # 160 tests
+uv run pytest tests/ -q                                     # 159 tests
 uv run mypy main.py config.py engine/ gui/ tests/            # strict
 uv run --no-project python -m engine.tools.bench             # node counts + speed
 uv run --no-project python -m engine.tools.selfplay          # 20-game smoke test
