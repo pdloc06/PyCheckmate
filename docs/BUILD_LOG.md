@@ -1509,9 +1509,13 @@ letting the rated deployment produce a public Lichess rating to match it.
    mate-score breaks in already-decided positions: in *contested* late positions
    the sub-second moves blunder at 0.6%.
 
-   So the engine is not misplaying its clock. It is depth-starved, and the
-   reason is that CPython evaluates a few hundred thousand nodes per second
-   where a C engine does tens of millions. Every Elo the search wins has to be
+   So the engine is not misplaying its clock. It is depth-starved. Measured
+   2026-07-25 on this machine, the search sustains 33,777 nodes/s under CPython
+   and 42,917 under PyPy, which is the interpreter that actually hosts it in
+   deployment; a C engine does millions. PyPy earns its place (raw move
+   generation goes 467k -> 1.07M nodes/s on perft) but it narrows the gap
+   rather than closing it, because the search is dominated by evaluation
+   rather than by move generation. Every Elo the search wins has to be
    bought back out of nodes — this is the same wall takeaway 6 hit from the
    other side, where the "obvious" bitboard rewrite turned out to be a C win
    that Python cannot collect. **For the README: the honest framing of this
