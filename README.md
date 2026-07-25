@@ -31,9 +31,12 @@ different question:
 
 That blitz/rapid gap is ~160 Elo, roughly double the usual cost of halving a
 time control, and it is the honest headline of this project: the engine is not
-mismanaging its clock, it is **depth-starved**. CPython evaluates a few hundred
-thousand nodes per second where a C engine does tens of millions. Quote the
-rapid number; a blend of two rating pools describes neither.
+mismanaging its clock, it is **depth-starved**. Even hosted on PyPy, which is
+how it actually runs, the search sustains around **43,000 nodes per second**
+where a C engine does millions. PyPy is doing real work here (it lifts raw
+move generation from 467k to 1.07M nodes/s on perft), but it narrows the gap
+rather than closing it. Quote the rapid number; a blend of two rating pools
+describes neither.
 
 ## Quickstart
 
@@ -48,8 +51,8 @@ uv sync
 uv run main.py                   # play
 ```
 
-Optional, and worth it: PyPy roughly doubles search speed. The engine is pure
-standard library precisely so it can run there.
+Optional, and worth it: PyPy hosts the engine in a subprocess and speeds it up.
+The engine is pure standard library precisely so it can run there.
 
 ```bash
 uv python install pypy3.11       # auto-detected; the GUI stays on CPython
@@ -63,7 +66,7 @@ uv python install pypy3.11       # auto-detected; the GUI stays on CPython
 | **Review** | After any game, a chess.com-style pass: evaluation bar, per-move grades from brilliant down to blunder, a badge on the moved piece, best-move arrow, and an accuracy score per player. |
 | **Analyse** | Paste a FEN or a full PGN from the main menu and review any game, not just ones played here. |
 | **Explore** | Play a move that differs from the game mid-review and the analysis follows your side line. A "Back to game" strip returns you. |
-| **Deploy** | The same engine speaks UCI, so it runs as a Lichess bot. See [`deploy/`](deploy/README.md). |
+| **Deploy** | The same engine speaks UCI, so it runs as a Lichess bot. Setup is one script: [`deploy/`](deploy/README.md). |
 
 Controls:
 
@@ -232,15 +235,59 @@ Then `position startpos moves e2e4`, `go depth 4`, and it answers `bestmove`.
 | `engine/tools/` | Measurement and operations (bench, sprt, calibrate, sf_watch, tune) |
 | `gui/` | Rendering: board, animations, menus, panels, review screen |
 | `pieces/`, `evaluate_icons/` | SVG art; drop a folder in `pieces/` to add a set |
-| `deploy/` | Everything needed to stand the Lichess bot up on a fresh machine |
+| `deploy/` | Config, patch and setup script for running the Lichess bot |
 | `bot` | Bot control script (`bot up/down/status/log`) |
 | `docs/BUILD_LOG.md` | How it was built and measured: benchmarks, dead ends, costs |
 | `docs/LICHESS_BOT.md` | Bot deployment and operations manual |
+
+## Credits
+
+This engine is written from scratch, but it stands on a lot of other people's
+work — for the tooling that measures it, the data that tuned it, and the art it
+draws with.
+
+**Tools and libraries**
+
+| | |
+| --- | --- |
+| [Stockfish](https://stockfishchess.org/) (GPL-3.0) | The referee. Grades every bot game and provides the `UCI_Elo`-limited opponent that calibration brackets against. An engine cannot grade itself: it misjudges a position identically when playing and when reviewing. |
+| [fastchess](https://github.com/Disservin/fastchess) | Runs the SPRT matches behind `engine/tools/sprt.py`. |
+| [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot) (AGPL-3.0) | The bridge between this engine and the Lichess API. Kept as a separate clone; see [`deploy/`](deploy/README.md). |
+| [python-chess](https://github.com/niklasf/python-chess) | Not a dependency — used once as the bitboard baseline in the representation benchmark, which is how that rewrite got rejected on evidence. |
+| [pygame-ce](https://pyga.me/), [PyPy](https://pypy.org/), [uv](https://docs.astral.sh/uv/), pytest, mypy | The GUI, the JIT that hosts the engine, the environment manager, and the two quality gates. |
+
+**Data**
+
+| | |
+| --- | --- |
+| [Lichess Elite Database](https://database.nikonoel.fr/) | The 2400+ rated games `engine/tools/build_book.py` tallies into `books/book.json`. |
+| [quiet-labeled.epd](https://github.com/KierenP/ChessTrainingSets) | 725,000 labelled quiet positions, the training set for the Texel fit of the evaluation constants. |
+| UHO_Lichess_4852_v1, via [Stockfish's books](https://github.com/official-stockfish/books) | Unbalanced human openings, sampled into `books/uho_5000.epd`. Lopsided openings cut the draw rate, which raises information per game in an SPRT. |
+
+**Art**
+
+| | |
+| --- | --- |
+| `pieces/standard/` | By **Uray M. János** (2013–2018), derived from [Chess_klt45.svg](https://en.wikipedia.org/wiki/File:Chess_klt45.svg) on Wikipedia (the Cburnett set). Licensed **CC BY-SA**; the attribution and terms are preserved in each SVG's header. |
+| `pieces/neo/`, `evaluate_icons/` | Move-quality badges and a second piece set, traced from chess.com's web assets for personal study. Not my work and not licensed for redistribution — see the note below. |
+
+**Ideas**
+
+The [Chess Programming Wiki](https://www.chessprogramming.org/) is where most of
+these techniques are documented, including
+[SPRT](https://www.chessprogramming.org/Sequential_Probability_Ratio_Test).
+Texel tuning is Peter Österlund's method. The win-percentage curve and accuracy
+model in `engine/analysis.py` follow the ones Lichess publishes.
+
+> **Note on the traced assets.** `pieces/neo/` and `evaluate_icons/` were traced
+> from chess.com for a personal learning project and are not mine to relicense.
+> Anyone forking this should replace them; the loaders discover piece sets from
+> subdirectories of `pieces/`, so swapping in another set is a drop-in change.
 
 ## Further reading
 
 - [**Build log**](docs/BUILD_LOG.md) — the development record, including every
   measured negative result and what it cost.
 - [**Lichess bot manual**](docs/LICHESS_BOT.md) — deployment, operations, traps.
-- [**deploy/**](deploy/README.md) — why lichess-bot is not vendored here, and
-  the one command that sets it up.
+- [**deploy/**](deploy/README.md) — the command that sets the Lichess bot up on
+  a fresh machine.
