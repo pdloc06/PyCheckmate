@@ -156,7 +156,6 @@ uv run --no-project python -m engine.tools.selfplay        # 20 games (pass a nu
 | `evaluate_icons/` | Move-quality icons used by the review screen |
 | `tests/` | Pytest suite |
 | `docs/BUILD_LOG.md` | How the engine was built and measured: benchmarks, dead ends, and what each negative result cost |
-| `docs/ENGINE_V2_PLAN.md` | Retrospective and roadmap: what the measurements say, and what to build next |
 | `docs/LICHESS_BOT.md` | How the engine runs as a Lichess bot: deployment, operations, traps |
-| `engine.sh` | Launcher template pointing lichess-bot at the UCI engine |
+| `deploy/` | Everything needed to stand the Lichess bot back up on a fresh machine (see `deploy/README.md`) |
 | `bot` | control script for the Lichess bot (`bot up/down/status/log`); symlink `~/.local/bin/bot` at this file rather than copying it |
