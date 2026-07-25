@@ -27,6 +27,12 @@ LOG_MAX_BYTES=52428800   # 50 MB; see the rotation note in `bot up`
 # with its analysis already done. It lives in the PyCheckmate repo's venv, not
 # lichess-bot's, so the venv sweep below cannot see it -- hence its own pid.
 ENGINE_DIR="${PYCHECKMATE_DIR:-$HOME/PycharmProjects/PyCheckmate}"
+# The engine process `bot down` waits on before stopping, so a game in progress
+# is never killed and forfeited. PyCheckmate runs as `python -m engine.uci`;
+# CPyCheckmate is a native binary, so its `cbot` wrapper overrides this with the
+# deployed path. Leave it matching only the long-running engine -- too broad a
+# pattern makes `bot down` wait forever on something that is not a game.
+ENGINE_PROC="${BOT_ENGINE_PROC:-engine.uci}"
 WATCHPID="$BOT_DIR/sf_watch.pid"
 WATCHLOG="$HOME/.local/share/pycheckmate/sf_watch.log"
 MATCH="$BOT_DIR/.venv"   # every bot process (main + children) runs this venv's python
@@ -95,6 +101,21 @@ up)
         echo "already running (pid $(cat "$PIDFILE")) — use 'bot down' first"
         exit 1
     fi
+    # Never two bots at once, even on different Lichess accounts. Two engines
+    # thinking simultaneously contend for this machine's four performance cores
+    # and distort each other's clocks — the same effect that made SPRT
+    # concurrency 4 forfeit games on time. Rated games measured under that
+    # contention are worthless, and PyCheckmate's are the ones its README and
+    # the LinkedIn write-up quote.
+    for other in "$HOME"/PycharmProjects/lichess-bot*/bot.pid; do
+        [ "$other" = "$PIDFILE" ] && continue
+        [ -f "$other" ] || continue
+        if kill -0 "$(cat "$other")" 2>/dev/null; then
+            echo "another bot is running: $other (pid $(cat "$other"))"
+            echo "stop it first — two engines at once corrupt both sides' clocks"
+            exit 1
+        fi
+    done
     strays="$(procs)"
     if [ -n "$strays" ]; then
         echo "killing stray bot processes: $(echo "$strays" | tr '\n' ' ')"
@@ -152,7 +173,7 @@ down)
     # from a hang.
     if [ "$force" -eq 0 ] && alive; then
         waited=0
-        while pgrep -f "engine.uci" >/dev/null 2>&1; do
+        while pgrep -f "$ENGINE_PROC" >/dev/null 2>&1; do
             printf "\rwaiting for the current game to finish... %dm%02ds  (bot down now = don't wait)" \
                 $((waited / 60)) $((waited % 60))
             sleep 5
