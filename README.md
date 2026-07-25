@@ -111,21 +111,30 @@ backwards along it.
 
 ```mermaid
 flowchart LR
-    subgraph cp ["CPython + pygame"]
+    subgraph cp ["CPython, needs pygame"]
         main["main.py"] --> gui["gui/"]
+        main --> client["uci_client.py"]
     end
-    subgraph eng ["engine/ — pure stdlib, runs anywhere"]
+    subgraph eng ["engine/ (pure stdlib, no pygame anywhere)"]
         direction LR
-        search["search.py"] --> eval["eval.py"] --> movegen["movegen.py"] --> board["board.py"]
+        search["search.py"] --> ev["eval.py"] --> movegen["movegen.py"] --> board["board.py"]
+        uci["uci.py"] --> search
     end
-    main -->|"in-process fallback"| search
-    main -->|"preferred: UCI over a pipe"| uci["uci.py under PyPy"]
-    uci --> search
-    lichess["lichess-bot bridge"] --> uci
-    tools["engine/tools/ — measurement"] -.->|"imports, never imported by"| eng
+    client -. "spawns, then speaks UCI over a pipe" .-> uci
+    main -. "fallback if PyPy is absent" .-> search
+    lichess["lichess-bot"] -. "UCI" .-> uci
+    tools["engine/tools/"] --> eng
+    pypy(["PyPy hosts uci.py: 2.3x on move generation, 1.3x on the full search"]) -.- uci
 ```
 
-Arrows point the way imports run. `board` imports none of the others.
+**Solid arrows are imports; dotted ones cross a process boundary.** `board`
+imports none of the others, so a cycle can only appear by adding an import that
+points backwards along that chain. The engine having no pygame import is what
+lets the whole package run under PyPy — and `uci_client.py` is what puts it
+there, spawning `uci.py` in a PyPy subprocess and talking UCI to it down a
+pipe. If PyPy is missing, `main.py` calls the search in-process instead and
+nothing else changes. `lichess-bot` drives exactly the same `uci.py`, which is
+why the bot and the desktop game are provably the same engine.
 
 ### Two move pipelines
 
