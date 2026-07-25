@@ -2,8 +2,9 @@
 
 A chess engine written from scratch in Python, with a Pygame desktop game, a
 chess.com-style game review screen, and a UCI adapter that runs the same engine
-as a bot on Lichess. No chess libraries: the move generation, search and
-evaluation are all here.
+as a bot on Lichess, where it plays rated games as
+[@PyCheckmate](https://lichess.org/@/PyCheckmate). No chess libraries: the move
+generation, search and evaluation are all here.
 
 Built as a learning project, so the code is heavily commented and the
 [build log](docs/BUILD_LOG.md) records what broke and what each dead end cost.
@@ -13,7 +14,7 @@ Built as a learning project, so the code is heavily commented and the
 ![Runtime](https://img.shields.io/badge/runs%20on-CPython%20or%20PyPy-4a3aa7?style=flat-square)
 ![Tests](https://img.shields.io/badge/tests-159%20passing-1baf7a?style=flat-square)
 ![mypy](https://img.shields.io/badge/mypy-strict-2a78d6?style=flat-square)
-![Lichess](https://img.shields.io/badge/lichess%20rapid-~2200-eda100?style=flat-square)
+[![Lichess](https://img.shields.io/badge/lichess%20rapid-~2200-eda100?style=flat-square)](https://lichess.org/@/PyCheckmate)
 
 <p align="center">
   <img src="docs/images/review.png" alt="The game review screen: evaluation bar, graded move list, and a best-move arrow on the board" width="820">
@@ -29,6 +30,9 @@ different question:
 | `calibrate.py` vs Stockfish | How strong in absolute terms? | **~2300** (exactly 50% vs Stockfish@2300) |
 | Lichess **rapid**, 113 rated games | How strong against strangers? | **2214-2235** performance |
 | Lichess **blitz**, same games | The same engine, half the clock | **2027-2084** performance |
+
+The bot's live rating and game history are public at
+[lichess.org/@/PyCheckmate](https://lichess.org/@/PyCheckmate).
 
 That blitz/rapid gap is ~160 Elo, roughly double the usual cost of halving a
 time control, and it is the honest headline of this project: the engine is not
