@@ -240,11 +240,16 @@ Then `position startpos moves e2e4`, `go depth 4`, and it answers `bestmove`.
 | `docs/BUILD_LOG.md` | How it was built and measured: benchmarks, dead ends, costs |
 | `docs/LICHESS_BOT.md` | Bot deployment and operations manual |
 
+## Licence
+
+MIT for the code and for the badges in `evaluate_icons/`. The piece graphics in
+`pieces/standard/` are CC BY-SA by Uray M. János and stay under those terms.
+See [LICENSE](LICENSE) and Credits below.
+
 ## Credits
 
 This engine is written from scratch, but it stands on a lot of other people's
-work — for the tooling that measures it, the data that tuned it, and the art it
-draws with.
+work: the tooling that measures it, and the data that tuned it.
 
 **Tools and libraries**
 
@@ -269,7 +274,7 @@ draws with.
 | | |
 | --- | --- |
 | `pieces/standard/` | By **Uray M. János** (2013–2018), derived from [Chess_klt45.svg](https://en.wikipedia.org/wiki/File:Chess_klt45.svg) on Wikipedia (the Cburnett set). Licensed **CC BY-SA**; the attribution and terms are preserved in each SVG's header. |
-| `pieces/neo/`, `evaluate_icons/` | Move-quality badges and a second piece set, traced from chess.com's web assets for personal study. Not my work and not licensed for redistribution — see the note below. |
+| `evaluate_icons/` | Mine, drawn for this project as plain geometry — a coloured disc and a mark built from paths, no typefaces involved. MIT with the rest of the repo. |
 
 **Ideas**
 
@@ -278,11 +283,6 @@ these techniques are documented, including
 [SPRT](https://www.chessprogramming.org/Sequential_Probability_Ratio_Test).
 Texel tuning is Peter Österlund's method. The win-percentage curve and accuracy
 model in `engine/analysis.py` follow the ones Lichess publishes.
-
-> **Note on the traced assets.** `pieces/neo/` and `evaluate_icons/` were traced
-> from chess.com for a personal learning project and are not mine to relicense.
-> Anyone forking this should replace them; the loaders discover piece sets from
-> subdirectories of `pieces/`, so swapping in another set is a drop-in change.
 
 ## Further reading
 
