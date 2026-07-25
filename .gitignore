@@ -225,6 +225,13 @@ CHESS_ENGINE_GUIDE.md
 # Claude Code local settings and scratch worktrees
 .claude/
 
-# fastchess writes its adjudication settings into the working directory
+# Anything that bakes in a machine-specific absolute path or a credential.
+# Both of the first two were committed once by accident and had to be deleted
+# again: fastchess dumps its resolved config (with absolute engine and book
+# paths) into the working directory, and a launchd plist names the same paths.
+# The token is a Lichess OAuth credential and lives only in the lichess-bot
+# clone's .token -- see deploy/README.md.
 config.json
+*.plist
+.token
 .DS_Store

@@ -1,0 +1,17 @@
+diff --git a/lib/lichess_bot.py b/lib/lichess_bot.py
+index 4b0660e..a023f6f 100644
+--- a/lib/lichess_bot.py
++++ b/lib/lichess_bot.py
+@@ -124,6 +124,12 @@ def watch_control_stream(control_queue: CONTROL_QUEUE_TYPE, li: lichess.Lichess)
+                         control_queue.put_nowait(event)
+                     else:
+                         control_queue.put_nowait({"type": "ping"})
++        except lichess.RateLimitedError as e:
++            # Retrying every second during a 429 cooldown just floods the log
++            # with tracebacks (the request is blocked locally until the timer
++            # expires anyway). Sleep out the whole cooldown, then reconnect once.
++            logger.warning(f"Event stream rate-limited, reconnecting in {to_seconds(e.timeout):.0f}s: {e}")
++            time.sleep(to_seconds(e.timeout))
+         except Exception:
+             logger.warning(f"Control stream error, reconnecting:\n{traceback.format_exc()}")
+             time.sleep(1)
