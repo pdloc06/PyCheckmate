@@ -83,6 +83,68 @@ def screen_to_board(x: int, y: int, board_flipped: bool) -> tuple[int, int] | No
     return row, col
 
 
+Square = tuple[int, int]
+
+
+def apply_square_click(sq_selected: Square | None, player_clicks: list[Square],
+                       clicked_square: Square) -> tuple[Square | None, list[Square]]:
+    """
+    Advance the two-click move-entry selection by one board click.
+
+    Clicking the already-selected square clears the selection; any other
+    square becomes the new selection and is appended to the click pair. Kept
+    here as a *pure* function of the selection state rather than as a closure
+    over it, because both the live game and the review screen drive the same
+    two-click entry and each keeps its own `sq_selected`/`player_clicks`.
+
+    Parameters
+    ----------
+    sq_selected : tuple of int or None
+        The currently selected square, or None when nothing is selected.
+    player_clicks : list of tuple of int
+        Squares clicked so far this move (at most two).
+    clicked_square : tuple of int
+        The (row, col) just clicked.
+
+    Returns
+    -------
+    tuple of (tuple of int or None, list of tuple of int)
+        The new `(sq_selected, player_clicks)` pair.
+    """
+    if sq_selected == clicked_square:
+        return None, []
+    return clicked_square, player_clicks + [clicked_square]
+
+
+def match_click_move(valid_moves: list[Move],
+                     player_clicks: list[Square]) -> Move | None:
+    """
+    Find the legal move spanning a completed two-click selection.
+
+    Parameters
+    ----------
+    valid_moves : list of Move
+        The legal moves in the current position.
+    player_clicks : list of tuple of int
+        Exactly two squares: the origin and the destination.
+
+    Returns
+    -------
+    Move or None
+        The matching legal move, or None when the pair is not a legal move
+        (the caller then treats the second click as a fresh selection).
+    """
+    start, end = player_clicks
+    return next(
+        (
+            move for move in valid_moves
+            if (move.start_row, move.start_col) == start
+            and (move.end_row, move.end_col) == end
+        ),
+        None,
+    )
+
+
 def load_pieces_images(pieces_type: str | None = None) -> None:
     """
     Initialize the global dictionary of images and load piece assets.

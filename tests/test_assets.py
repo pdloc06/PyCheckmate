@@ -118,3 +118,36 @@ def test_every_eval_icon_renders():
             assert has_opaque_pixels(surface), (
                 f"{name}.svg rasterized to a blank surface in {cache_name}"
             )
+
+
+# --- Two-click move entry ---
+# Shared by the live game and the review screen (main.run_game / main.run_review),
+# which both keep their own selection state. Pure functions precisely so this
+# can be checked without a window or an event loop.
+def test_square_click_selects_toggles_and_pairs():
+    """Clicking selects, re-clicking the same square clears, a second pairs."""
+    sq, clicks = graphics.apply_square_click(None, [], (6, 4))
+    assert sq == (6, 4) and clicks == [(6, 4)]
+
+    # Re-clicking the selected square deselects and drops the pending pair
+    assert graphics.apply_square_click(sq, clicks, (6, 4)) == (None, [])
+
+    # A different square completes the pair
+    sq, clicks = graphics.apply_square_click(sq, clicks, (4, 4))
+    assert sq == (4, 4) and clicks == [(6, 4), (4, 4)]
+
+
+def test_match_click_move_finds_the_legal_move_or_none():
+    """A click pair resolves to the matching legal move, else None."""
+    from engine.board import GameState
+    from engine.movegen import generate_legal
+
+    gs = GameState()
+    moves = generate_legal(gs)
+
+    matched = graphics.match_click_move(moves, [(6, 4), (4, 4)])  # 1. e4
+    assert matched is not None
+    assert matched.get_uci_notation() == 'e2e4'
+
+    # e2-e5 is not legal from the start position
+    assert graphics.match_click_move(moves, [(6, 4), (3, 4)]) is None

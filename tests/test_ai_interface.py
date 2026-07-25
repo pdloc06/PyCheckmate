@@ -7,23 +7,14 @@ import random
 
 from engine.board import GameState, Move, PIECE_TYPE, EMPTY, KING, WP, WR, WK, BP
 from engine.movegen import generate_legal
+# The bench needs the same node counter to prove its runs are deterministic, so
+# it owns the one copy and the tests import it rather than keeping a twin.
+from engine.tools.bench import perft
 
 START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 
 
 # --- Helpers ---
-def perft(gs: GameState, depth: int) -> int:
-    """Count leaf nodes of the legal move tree using the AI make/unmake path."""
-    if depth == 0:
-        return 1
-    total = 0
-    for move in generate_legal(gs, for_ai=True):
-        undo = gs.make_ai_move(move)
-        total += perft(gs, depth - 1)
-        gs.unmake_ai_move(move, undo)
-    return total
-
-
 def pieces_from_board(gs: GameState) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
     """Rebuild the white/black piece coordinate sets directly from the board."""
     white: set[tuple[int, int]] = set()

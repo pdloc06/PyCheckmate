@@ -49,6 +49,32 @@ def _load() -> dict[int, list[tuple[str, int]]]:
             for key, moves in raw.items()}
 
 
+def in_book(zobrist_key: int) -> bool:
+    """
+    Check whether a position is still inside the book's known theory.
+
+    The same probe `book_move` makes, without drawing a move: a position is
+    "book" exactly when the corpus recorded a reply for it. Used by
+    `engine.analysis` to tag reviewed moves as opening theory, which is why it
+    is a membership test rather than a second copy of the opening lines.
+
+    Parameters
+    ----------
+    zobrist_key : int
+        The position's Zobrist key (`gs.zobrist_key`).
+
+    Returns
+    -------
+    bool
+        True when the book holds at least one move for this position. Always
+        False when no `books/book.json` is present.
+    """
+    global _book
+    if _book is None:
+        _book = _load()
+    return zobrist_key in _book
+
+
 def book_move(zobrist_key: int, rng: random.Random) -> str | None:
     """
     Return a weighted-random book move for a position, or None if it is off-book.
