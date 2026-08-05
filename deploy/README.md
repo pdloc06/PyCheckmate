@@ -1,14 +1,54 @@
-# deploy/ — running the Lichess bot
+# deploy/: running the Lichess bot
 
 The engine speaks UCI, so a standard bridge ([lichess-bot](https://github.com/lichess-bot-devs/lichess-bot))
 can host it on Lichess. This directory holds the configuration and the setup
 script for that.
 
+## Bringing the bot back up after a long gap
+
+Development is finished, but the bot is meant to keep playing on demand. If it
+has been off for months, start here rather than at Setup, which assumes a fresh
+machine.
+
+```bash
+cd ~/PycharmProjects/PyCheckmate
+git pull                       # the engine runs from the working tree, see below
+./deploy/setup.sh              # idempotent: re-pushes config, re-applies the patch
+bot up && bot status
+```
+
+I checked all of the following on 2026-08-05, so if something here is no longer
+true, that is your broken thing:
+
+| Thing | State | Why it matters |
+| --- | --- | --- |
+| lichess-bot clone | on the `KNOWN_GOOD` pin, rate-limit patch applied | upstream drift cannot surprise you |
+| `<clone>/.token` | present, `chmod 600` | the likeliest thing to have decayed, since a revoked or deleted token fails at startup |
+| clone virtualenv | Python 3.12 | `setup.sh` rebuilds it if missing |
+| `engines/engine.sh` | `cd`s into this repo and runs `engine.uci` under PyPy | nothing is pinned, so the bot plays whatever is in your working tree and `git pull` is the entire upgrade |
+| PyPy 3.11 | installed via uv | `uv python install pypy3.11` if not |
+
+Two startup failures have actually happened here. One is an expired or missing
+token. The other is an HTTP 429 lockout from restarting repeatedly while editing
+config, so batch every config edit and then do exactly one up/down cycle.
+Orphaned `multiprocessing` children hold streams open where a normal process
+check cannot see them, so run `ps aux | grep "lichess-bot/.venv"` and sweep them
+before retrying. The full manual is
+[`docs/LICHESS_BOT.md`](../docs/LICHESS_BOT.md).
+
+One change is committed but unplayed. `polyglot.enabled` went to `false` on
+2026-08-05, so the next time the bot runs, `books/book.json` picks the opening
+for the first time ever. The book is verified end to end under
+`python -m engine.uci`, and `book.py` confirms the move is legal in the exact
+position before returning it, so it cannot cause a forfeit. It has still never
+played a rated game. Watch the first one. If you want the safer path for a demo,
+set it back to `true` and re-run `setup.sh`.
+
 ## Setup
 
 `setup.sh` and the `bot` control script are POSIX shell, so this path is
 macOS/Linux. On Windows, run them under WSL, or drive lichess-bot directly with
-the `config.yml` here — the engine itself is plain UCI and platform-neutral.
+the `config.yml` here, since the engine itself is plain UCI and platform-neutral.
 
 ```bash
 git clone https://github.com/pdloc06/PyCheckmate.git
@@ -44,7 +84,7 @@ bot up
 
 | File | What it is |
 | --- | --- |
-| `config.yml` | The tuned lichess-bot config: matchmaking, rated play, opponent bounds, time controls. 91 lines of deliberate divergence from upstream's default, each commented. **This repo is its source of truth** — `setup.sh` overwrites the clone's copy, so edit it here. |
+| `config.yml` | The tuned lichess-bot config: matchmaking, rated play, opponent bounds, time controls. 91 lines of deliberate divergence from upstream's default, each commented. This repo is its source of truth, because `setup.sh` overwrites the clone's copy, so edit it here. |
 | `rate-limit.patch` | Six lines on `lib/lichess_bot.py`: sleep out a 429 cooldown rather than retrying every second and burying the log in tracebacks. |
 | `setup.sh` | The installer described above. |
 
@@ -66,16 +106,24 @@ repo root. Two things happen automatically:
 
 Full operations manual, including the traps: [`docs/LICHESS_BOT.md`](../docs/LICHESS_BOT.md).
 
-## Known issue: the polyglot book shadows the engine's own
+## Resolved: the polyglot book shadowed the engine's own
 
-`config.yml` sets `polyglot.enabled: true` with `engines/komodo.bin` and
-`max_depth: 20`. lichess-bot consults that book **before** it asks the engine
-(`lib/engine_wrapper.py`, `get_book_move` at the top of `search`), so for the
-first ~39 plies of every game the polyglot book chooses the move and
-`books/book.json` — the 13,230-position book this project built for itself —
-is never reached.
+`config.yml` used to set `polyglot.enabled: true` with `engines/komodo.bin` and
+`max_depth: 20`. lichess-bot consults that book before it asks the engine, in
+`lib/engine_wrapper.py` where `get_book_move` sits at the top of `search`, so for
+the first 39 plies of every game the polyglot book chose the move and
+`books/book.json` was never reached. The 13,230-position book this project built
+for itself got shipped and then measured nothing, across every rated game played
+up to 2026-08-05.
 
-The engine's own book has therefore never been under test in rated play. To
-let it play, set `polyglot.enabled: false` here and re-run `setup.sh`. It is
-left as-is because changing it changes what the bot plays, which is a
-measurement decision rather than a deployment one.
+It went to `false` on 2026-08-05 while closing the project out. Re-run `setup.sh`
+to push that to the clone. Whoever next brings the bot up gets the first games in
+which our own book chooses a move, so take a fresh version cut when you do,
+because it changes what the bot plays.
+
+The shape of the mistake is worth keeping. A shadowed book and a useless book
+produce identical evidence, so no amount of game-record analysis could have
+surfaced this. What would have caught it is a question asked before collecting
+anything: by what path does this code actually get executed in the thing I am
+about to measure? The book was verified under `python -m engine.uci`, which is
+precisely the path lichess-bot skips.

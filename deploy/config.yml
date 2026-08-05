@@ -14,7 +14,12 @@ engine:                            # Engine settings.
   ponder: false                     # Think on opponent's time.
 
   polyglot:
-    enabled: true                  # Activate polyglot book.
+    # Disabled 2026-08-05. lichess-bot consults this book before asking the
+    # engine, so with max_depth 20 (39 plies) it answered the whole opening of
+    # every rated game and books/book.json, the engine's own 13,230-position
+    # book, was never probed. Turning it off is what lets our book actually
+    # play. See deploy/README.md.
+    enabled: false                 # Activate polyglot book.
     book:
       standard:                    # List of book file paths for variant standard.
         - engines/komodo.bin

@@ -15,11 +15,54 @@ broke, what was measured, and what each dead end cost.
 ![Runtime](https://img.shields.io/badge/runs%20on-CPython%20or%20PyPy-4a3aa7?style=flat-square)
 ![Tests](https://img.shields.io/badge/tests-159%20passing-1baf7a?style=flat-square)
 ![mypy](https://img.shields.io/badge/mypy-strict-2a78d6?style=flat-square)
-[![Lichess](https://img.shields.io/badge/lichess%20rapid-~2200-eda100?style=flat-square)](https://lichess.org/@/PyCheckmate)
+![Status](https://img.shields.io/badge/status-feature%20complete-6b7280?style=flat-square)
+
+<p align="center">
+  <a href="https://lichess.org/@/PyCheckmate">
+    <img src="https://img.shields.io/badge/▶%20Play%20it%20on%20Lichess-@PyCheckmate-eda100?style=for-the-badge&logo=lichess&logoColor=white" alt="Play PyCheckmate on Lichess">
+  </a>
+  <br>
+  <sub><b>Rapid 2184</b> · <b>Blitz 2050</b> · 268 rated games · challenge it any time</sub>
+</p>
 
 <p align="center">
   <img src="docs/images/review.png" alt="The game review screen: evaluation bar, graded move list, and a best-move arrow on the board" width="820">
 </p>
+
+## Status: feature-complete (2026-08-05)
+
+I stopped developing this on 2026-08-05. The engine works, it has a rating I can
+quote, and the questions it was built to answer are answered. The bot itself is
+still deployed and `bot up` puts it back online against rated opposition whenever
+I want it playing, so this is finished rather than abandoned.
+
+The ceiling is the part worth reading about. The search sustains about 43,000
+nodes per second, where a C engine does millions, and by the end every cheap way
+of raising that had been measured and come back empty. The measurements are more
+useful than the optimizations would have been:
+
+| Candidate optimization | Measured ceiling | Verdict |
+| --- | --- | --- |
+| Bitboard board representation | slower than our mailbox in Python, 335k vs 393k perft NPS | rejected on evidence |
+| Incremental evaluation accumulator | 1.3% of search time | rejected before building |
+| Pawn hash | about 3% of search time | rejected before building |
+| Staged move ordering | neutral, overlapping sample ranges | built, measured, reverted |
+| Better move ordering | already at 88.4% first-move cutoffs | a few points of headroom |
+
+What is left sits outside this architecture: a JIT-compiled hot path, which I
+never tried, and a neural evaluation. Both are worth real Elo and both mean
+building a different engine rather than improving this one. That analysis, plus
+the smaller items that would still fit here, is in
+[docs/FUTURE_PLAN.md](docs/FUTURE_PLAN.md).
+
+If you are starting something similar, the thing I did not expect is that the
+chess was never the hard part. Alpha-beta is a weekend. Knowing whether a change
+helped is the actual skill, and about a third of `engine/` ended up being
+measurement tooling because of it. The [build log](docs/BUILD_LOG.md) has every
+dead end and what it cost, including a night of self-play that produced nothing,
+43 games that could not answer the question they were collected for, and an
+opening book that shipped and then measured nothing at all because the bridge
+was answering first.
 
 ## How strong is it
 
@@ -29,20 +72,27 @@ different question:
 | Measured by | Question it answers | Result |
 | --- | --- | --- |
 | `calibrate.py` vs Stockfish | How strong in absolute terms? | **~2300** (exactly 50% vs Stockfish@2300) |
-| Lichess **rapid**, 113 rated games | How strong against strangers? | **2214-2235** performance |
-| Lichess **blitz**, same games | The same engine, half the clock | **2027-2084** performance |
+| Lichess **rapid**, 129 rated games | How strong against strangers? | **2184** (settled, RD 50) |
+| Lichess **blitz**, 114 rated games | The same engine, half the clock | **2050** (settled, RD 50) |
 
-The bot's live rating and game history are public at
-[lichess.org/@/PyCheckmate](https://lichess.org/@/PyCheckmate).
+Final ratings as of 2026-08-05. Both pools are established rather than
+provisional, and the games are all public on
+[the bot's profile](https://lichess.org/@/PyCheckmate).
 
-That blitz/rapid gap is ~160 Elo, roughly double the usual cost of halving a
-time control, and it is the honest headline of this project: the engine is not
-mismanaging its clock, it is **depth-starved**. Even hosted on PyPy, which is
-how it actually runs, the search sustains around **43,000 nodes per second**
-where a C engine does millions. PyPy is doing real work here (it lifts raw
-move generation from 467k to 1.07M nodes/s on perft), but it narrows the gap
-rather than closing it. Quote the rapid number; a blend of two rating pools
-describes neither.
+The Stockfish number and the Lichess number are different scales rather than a
+disagreement. `UCI_Elo` is Stockfish's own internal ruler and was never portable.
+Both of them put the engine in the low 2200s against opposition that does not
+share its blind spots, which is what I wanted to find out.
+
+That 134-point gap between the two pools is the honest headline of this project.
+Halving the time control should not cost that much, and the 113-game analysis
+that first measured it put the performance gap nearer 160. The engine is not
+mismanaging its clock. It is depth-starved. Even hosted on PyPy, which is how it
+actually runs, the search sustains around 43,000 nodes per second where a C
+engine does millions. PyPy is doing real work here, lifting raw move generation
+from 467k to 1.07M nodes per second on perft, but it narrows the gap rather than
+closing it. Quote the rapid number, because a blend of two rating pools describes
+neither of them.
 
 ## Quickstart
 
@@ -90,7 +140,7 @@ uv sync --no-managed-python
 ```
 
 Already have Python 3.10 or newer? Point `uv` at it rather than installing
-another — `.python-version` asks for 3.14, but the project only requires 3.10+:
+another. `.python-version` asks for 3.14, but the project only requires 3.10+:
 
 ```powershell
 uv sync --no-managed-python -p 3.13
@@ -174,7 +224,7 @@ flowchart LR
 **Solid arrows are imports; dotted ones cross a process boundary.** `board`
 imports none of the others, so a cycle can only appear by adding an import that
 points backwards along that chain. The engine having no pygame import is what
-lets the whole package run under PyPy — and `uci_client.py` is what puts it
+lets the whole package run under PyPy, and `uci_client.py` is what puts it
 there, spawning `uci.py` in a PyPy subprocess and talking UCI to it down a
 pipe. If PyPy is missing, `main.py` calls the search in-process instead and
 nothing else changes. `lichess-bot` drives exactly the same `uci.py`, which is
@@ -226,7 +276,7 @@ the question:
 
 | Instrument | Answers | Cost |
 | --- | --- | --- |
-| `bench.py` | Did a change that shouldn't alter play, not alter it? **Node counts must be identical** — a proof, not a p-value | seconds |
+| `bench.py` | Did a change that shouldn't alter play, not alter it? Node counts must be identical, which makes it a proof rather than a p-value | seconds |
 | `sprt.py` | Is B stronger than A? Sequential test, stops when decisive, declines when neutral | hours |
 | `calibrate.py` | How strong in absolute terms, against a foreign engine? | ~1 hour |
 | `sf_watch.py` | Where did the engine actually go wrong? Grades every bot game with Stockfish, version-stamped | per game |
@@ -258,7 +308,7 @@ uv run --no-project python -m engine.tools.selfplay          # 20-game smoke tes
 ```
 
 Both of the first two gate every change. Engine correctness is anchored by
-perft node counts (depths 1-4 from the start position, plus Kiwipete) — an
+perft node counts, depths 1-4 from the start position plus Kiwipete, an
 exact-value oracle, which once caught a bug worth **two nodes out of 4.8
 million** that no amount of playing would have found.
 
@@ -311,7 +361,7 @@ work: the tooling that measures it, and the data that tuned it.
 | [Stockfish](https://stockfishchess.org/) (GPL-3.0) | The referee. Grades every bot game and provides the `UCI_Elo`-limited opponent that calibration brackets against. An engine cannot grade itself: it misjudges a position identically when playing and when reviewing. |
 | [fastchess](https://github.com/Disservin/fastchess) | Runs the SPRT matches behind `engine/tools/sprt.py`. |
 | [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot) (AGPL-3.0) | The bridge between this engine and the Lichess API. Kept as a separate clone; see [`deploy/`](deploy/README.md). |
-| [python-chess](https://github.com/niklasf/python-chess) | Not a dependency — used once as the bitboard baseline in the representation benchmark, which is how that rewrite got rejected on evidence. |
+| [python-chess](https://github.com/niklasf/python-chess) | Not a dependency. Used once as the bitboard baseline in the representation benchmark, which is how that rewrite got rejected on evidence. |
 | [pygame-ce](https://pyga.me/), [PyPy](https://pypy.org/), [uv](https://docs.astral.sh/uv/), pytest, mypy | The GUI, the JIT that hosts the engine, the environment manager, and the two quality gates. |
 
 **Data**
@@ -326,8 +376,8 @@ work: the tooling that measures it, and the data that tuned it.
 
 | | |
 | --- | --- |
-| `pieces/standard/` | By **Uray M. János** (2013–2018), derived from [Chess_klt45.svg](https://en.wikipedia.org/wiki/File:Chess_klt45.svg) on Wikipedia (the Cburnett set). Licensed **CC BY-SA**; the attribution and terms are preserved in each SVG's header. |
-| `evaluate_icons/` | Mine, drawn for this project as plain geometry — a coloured disc and a mark built from paths, no typefaces involved. MIT with the rest of the repo. |
+| `pieces/standard/` | By **Uray M. János** (2013 to 2018), derived from [Chess_klt45.svg](https://en.wikipedia.org/wiki/File:Chess_klt45.svg) on Wikipedia (the Cburnett set). Licensed **CC BY-SA**; the attribution and terms are preserved in each SVG's header. |
+| `evaluate_icons/` | Mine, drawn for this project as plain geometry: a coloured disc and a mark built from paths, with no typefaces involved. MIT with the rest of the repo. |
 
 **Ideas**
 
@@ -339,8 +389,8 @@ model in `engine/analysis.py` follow the ones Lichess publishes.
 
 ## Further reading
 
-- [**Build log**](docs/BUILD_LOG.md) — the development record, including every
+- [**Build log**](docs/BUILD_LOG.md), the development record, including every
   measured negative result and what it cost.
-- [**Lichess bot manual**](docs/LICHESS_BOT.md) — deployment, operations, traps.
-- [**deploy/**](deploy/README.md) — the command that sets the Lichess bot up on
+- [**Lichess bot manual**](docs/LICHESS_BOT.md), covering deployment, operations and traps.
+- [**deploy/**](deploy/README.md), the command that sets the Lichess bot up on
   a fresh machine.
