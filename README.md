@@ -22,7 +22,7 @@ broke, what was measured, and what each dead end cost.
     <img src="https://img.shields.io/badge/▶%20Play%20it%20on%20Lichess-@PyCheckmate-eda100?style=for-the-badge&logo=lichess&logoColor=white" alt="Play PyCheckmate on Lichess">
   </a>
   <br>
-  <sub><b>Rapid 2184</b> · <b>Blitz 2050</b> · 268 rated games · challenge it any time</sub>
+  <sub><b>Rapid 2187</b> · <b>Blitz 2050</b> · 269 rated games · challenge it any time</sub>
 </p>
 
 <p align="center">
@@ -72,7 +72,7 @@ different question:
 | Measured by | Question it answers | Result |
 | --- | --- | --- |
 | `calibrate.py` vs Stockfish | How strong in absolute terms? | **~2300** (exactly 50% vs Stockfish@2300) |
-| Lichess **rapid**, 129 rated games | How strong against strangers? | **2184** (settled, RD 50) |
+| Lichess **rapid**, 130 rated games | How strong against strangers? | **2187** (settled, RD 50) |
 | Lichess **blitz**, 114 rated games | The same engine, half the clock | **2050** (settled, RD 50) |
 
 Final ratings as of 2026-08-05. Both pools are established rather than
@@ -84,7 +84,7 @@ disagreement. `UCI_Elo` is Stockfish's own internal ruler and was never portable
 Both of them put the engine in the low 2200s against opposition that does not
 share its blind spots, which is what I wanted to find out.
 
-That 134-point gap between the two pools is the honest headline of this project.
+That 137-point gap between the two pools is the honest headline of this project.
 Halving the time control should not cost that much, and the 113-game analysis
 that first measured it put the performance gap nearer 160. The engine is not
 mismanaging its clock. It is depth-starved. Even hosted on PyPy, which is how it
