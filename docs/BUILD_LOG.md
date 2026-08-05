@@ -40,9 +40,9 @@ rather than chess. (`search.py` and `board.py` were called `move_finder.py` and
 `chess_engine.py` until the package split on 2026-07-20, so earlier entries below
 use the old names.)
 
-Where it ended up: about 2300 Elo calibrated against Stockfish, and 2184 in
-Lichess rapid across 129 rated games, with every game graded automatically by an
-independent engine. Rapid is the number to quote. Blitz sits 134 points lower,
+Where it ended up: about 2300 Elo calibrated against Stockfish, and 2187 in
+Lichess rapid across 130 rated games, with every game graded automatically by an
+independent engine. Rapid is the number to quote. Blitz sits 137 points lower,
 and averaging the two pools describes neither of them. Key Takeaway 9 explains
 why.
 
@@ -1401,14 +1401,14 @@ established at RD 50, well past provisional.
 
 | Pool | Rating | Games |
 | --- | --- | --- |
-| Rapid (10+2) | **2184** | 129 |
+| Rapid (10+2) | **2187** | 130 |
 | Blitz (5+0) | **2050** | 114 |
 | Bullet / Classical | n/a | not played |
 
-Rated record: 104 W / 134 L / 30 D over 268 games, or 44.4%. That number comes
+Rated record: 105 W / 134 L / 30 D over 269 games, or 44.6%. That number comes
 with this project's own rule attached, because it spans several engine versions
 and both rating pools, so it describes no single engine. The per-pool ratings are
-the quotable ones, and rapid is the honest one. The 134-point gap down to blitz
+the quotable ones, and rapid is the honest one. The 137-point gap down to blitz
 is the depth-starvation finding in Key Takeaway 9, not two different engines.
 
 The other 47 games of the 315 total were the casual run that produced the 1/43
@@ -1417,7 +1417,7 @@ record. Challenge 8 covers why that sample could not measure anything.
 Profile: https://lichess.org/@/PyCheckmate
 
 Stockfish's `UCI_Elo` ruler puts the engine at about 2300 while Lichess rapid
-says 2184. Those are different scales rather than a contradiction: `UCI_Elo` is
+says 2187. Those are different scales rather than a contradiction: `UCI_Elo` is
 Stockfish's own internal ruler and was never portable. They agree on the part
 that matters, which is that the engine plays in the low 2200s against real
 opposition.
@@ -1586,11 +1586,49 @@ Lichess ratings above to match it.
 
 ---
 
+### The book finally played (2026-08-05)
+
+The last open question in this log, and the shortest entry in it. `books/book.json`
+was built on 2026-07-24, committed, shipped, and then measured nothing for twelve
+days, because lichess-bot's polyglot book answered the whole opening before the
+engine was ever asked. Flipping `polyglot.enabled` to `false` and bringing the
+bot up settled it in one game.
+
+Game `uwuPNwac`, rated rapid, White against HynobiusChess at 1967:
+
+| | |
+| --- | --- |
+| Moves chosen by our book | 3, being `e2e4`, `g1f3` and `f3e5` |
+| Moves chosen by the polyglot book | 0 |
+| Result | Win by checkmate, 117 plies |
+| Rating | 2184 to 2187 |
+
+The log line to look for is `info string book e2e4` followed immediately by
+`bestmove e2e4`, with no `info depth` in between, which is the book returning
+without a search. `d2d4` on move 4 is the first move the engine actually
+searched, at depth 8 in 3.2s. Every move in the game reports `Source: Engine`,
+so the bridge's book never answered once.
+
+The line it produced was `1.e4 e5 2.Nf3 Nf6 3.Nxe5`, which Lichess labels
+Petrov's Defense. That matters more than the win does: the book is reproducing
+real theory out of the Lichess Elite corpus rather than emitting whatever a
+thin sample happened to contain, which was the risk of a book built from 80,000
+games with a `MIN_POS` of 8.
+
+One game proves the plumbing works and proves nothing about strength. The book's
+actual value, which is clock economy plus not fumbling known theory, still needs
+the dozens of games this project no longer intends to play. But the specific
+failure recorded above, a shipped feature that produced no evidence either way,
+is closed.
+
+---
+
 _Last updated: 2026-08-05. Development stopped here. Lichess ratings settled at
-rapid 2184 and blitz 2050, both established, against about 2300 on Stockfish's
+rapid 2187 and blitz 2050, both established, against about 2300 on Stockfish's
 ruler. Two loose ends were closed rather than left hanging: the rating
 placeholder above now holds real numbers, and `polyglot.enabled` went to `false`
-in `deploy/config.yml` so the engine's own opening book finally gets to play._
+in `deploy/config.yml`, which let the engine's own opening book choose a move in
+a rated game for the first time. The entry directly above records what happened._
 
 _On the ceiling: every cheap performance lever was measured and came back empty.
 The 2026-07-22 entries have the numbers, with the accumulator at 1.3%, the pawn

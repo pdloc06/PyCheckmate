@@ -3,7 +3,7 @@
 What is left to do on this engine, for whenever I come back to it.
 
 Development stopped on 2026-08-05 with the engine at roughly 2300 on Stockfish's
-ruler and 2184 in Lichess rapid. It stopped because the work was finished, not
+ruler and 2187 in Lichess rapid. It stopped because the work was finished, not
 because it was going badly, so this file is a plan rather than a postmortem. The
 build log is the postmortem.
 
