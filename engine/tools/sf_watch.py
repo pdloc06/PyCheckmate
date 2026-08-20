@@ -1,35 +1,29 @@
 """
-Analyse every finished bot game with Stockfish, automatically, as they arrive.
+Grade each finished bot game with Stockfish, automatically, as it arrives.
 
 Grading by hand means running the bot for a day, stopping it, then running
-`engine.tools.sf_review` over the whole record directory. That wastes the bot's
-own idle time -- between games the machine is doing nothing -- and it means the
-analysis only exists when someone is around to start it.
+`engine.tools.sf_review` over the whole directory — which wastes the idle time
+between games and only happens when someone is around to start it.
 
-This daemon closes that gap. It watches the record directory, and whenever a
-game finishes *and the bot is not currently playing*, it grades that one game
-with Stockfish and appends the result to a JSON Lines file outside the repo.
-Over a multi-day unattended run the analysis therefore keeps pace with the
-games, and the data is waiting rather than needing hours of catch-up.
+This daemon watches the record directory and, whenever a game finishes *and the
+bot is not playing*, grades that game and appends the result to a JSON Lines
+file outside the repo. Over a multi-day run the analysis keeps pace with the
+games instead of needing hours of catch-up.
 
-Two design points matter for an unattended run:
+Two properties matter for an unattended run:
 
 - *It never competes with a live game.* A game in progress means lichess-bot
-  has the engine spawned as a subprocess; the watcher waits for that to clear
-  before starting Stockfish, and Stockfish runs at low priority besides. The
-  reason `sf_review` carries a "do not run while the bot is playing" warning is
-  that CPU contention degrades the games being recorded.
-- *It is resumable and idempotent.* Which games are done is derived from the
-  output file itself, so a crash, a reboot, or a second copy of the process
-  costs at most one repeated game. There is no separate state file to fall out
-  of sync.
+  has the engine spawned; the watcher waits for that to clear. CPU contention
+  degrades the very games being recorded.
+- *It is resumable and idempotent.* What is done is derived from the output
+  file itself, so a crash, a reboot, or a second copy costs at most one
+  repeated game. No state file can fall out of sync.
 
-What it stores, per game: every move's centipawn loss, accuracy, and the
-seconds actually spent on it (Lichess writes `%clk` into the PGN, so the clock
-is free), plus the headers. That is deliberately raw: ACPL, the
-inaccuracy/mistake/blunder ladder, accuracy%, per-phase breakdowns and whether
-the clock was spent where the errors happened are all recoverable from it later
-without re-running a single search.
+Per game it stores every move's centipawn loss, accuracy and seconds actually
+spent (Lichess writes `%clk` into the PGN, so the clock is free), plus the
+headers. Deliberately raw: ACPL, the inaccuracy/mistake/blunder ladder,
+per-phase breakdowns and whether the clock went where the errors did are all
+recoverable later without re-running a search.
 
     PYTHONPATH=. uv run --no-project python -m engine.tools.sf_watch
     ... -m engine.tools.sf_watch --once          # drain the backlog and exit
@@ -51,32 +45,30 @@ from engine.tools.sf_review import (
 )
 from engine.uci_client import EngineClientError, UciEngineClient
 
-# Deliberately outside the repo: this is generated data about a running
-# deployment, not source, and it grows without bound.
+# Outside the repo on purpose: generated data about a running deployment, not
+# source, and it grows without bound.
 DEFAULT_OUTPUT = os.path.expanduser(
     '~/.local/share/pycheckmate/game_analysis.jsonl')
 DEFAULT_LOG = os.path.expanduser('~/.local/share/pycheckmate/sf_watch.log')
 
-# Records when each engine build was first deployed, so `--since auto` can put
-# the cut at the *version change* rather than at process start. Restarting the
-# bot must not orphan a game that finished just before the last shutdown.
+# When each build was first deployed, so `--since auto` cuts at the *version
+# change* rather than at process start — a restart must not orphan a game that
+# finished just before the last shutdown.
 DEFAULT_CUTS = os.path.expanduser('~/.local/share/pycheckmate/version_cuts.json')
 
-# Depth 14 rather than sf_review's 16: this runs opportunistically between
-# games, and finishing a game's analysis before the next one starts matters
-# more here than the last increment of precision. Validated against Lichess's
-# own published numbers on two games (10.9/46.9 vs 13/49, 17.6/5.2 vs 20/6).
+# 14 rather than sf_review's 16: this runs between games, where finishing
+# before the next one starts matters more than the last of the precision.
+# Checked against Lichess's own numbers on two games.
 DEFAULT_DEPTH = 14
 
 POLL_SECONDS = 30
 
-# A live game means lichess-bot has spawned the engine. Matching the module
-# path is specific enough not to catch this watcher or an editor.
+# A live game means lichess-bot spawned the engine. The module path is
+# specific enough not to catch this watcher or an editor.
 ENGINE_PROCESS_PATTERN = 'engine.uci'
 
-# Wait this long after the bot goes idle before starting: a new game usually
-# follows quickly, and being half-way through a Stockfish search when it does
-# is the contention this watcher exists to avoid.
+# Wait after the bot goes idle: a new game usually follows quickly, and being
+# mid-search when it does is the contention this exists to avoid.
 IDLE_GRACE_SECONDS = 20
 
 CLOCK_PATTERN = re.compile(r'\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]')
@@ -84,20 +76,18 @@ CLOCK_PATTERN = re.compile(r'\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]')
 
 def engine_version() -> str:
     """
-    Identify the engine build that is currently deployed.
+    Identify the deployed engine build.
 
-    Every record carries this. Without it the analysis file silently mixes
-    engine versions, and an average over two different engines describes
-    neither — the same failure that made the first 43 games uninterpretable,
-    one level down. Game PGNs carry no version marker of their own, so it has
-    to be stamped at analysis time by a watcher that is started alongside the
-    bot it is grading.
+    Every record carries this. Without it the file silently mixes versions,
+    and an average over two engines describes neither. PGNs carry no version
+    marker, so it must be stamped at analysis time by a watcher started
+    alongside the bot it grades.
 
     Returns
     -------
     str
-        Short git revision, with ``-dirty`` appended when the working tree
-        has uncommitted changes; ``'unknown'`` outside a git checkout.
+        Short git revision, ``-dirty`` when the tree has uncommitted changes,
+        ``'unknown'`` outside a checkout.
     """
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
@@ -115,23 +105,22 @@ def engine_version() -> str:
 
 def version_cut(version: str, cuts_path: str, record: bool = True) -> float:
     """
-    Find when this engine build was first deployed, recording it if new.
+    When this build was first deployed, recording it if new.
 
-    `--since now` would be wrong across restarts: a game that finished
-    moments before a `bot down` would be skipped forever by the next
-    `bot up`. Anchoring the cut to the *version* instead means a restart
-    picks up exactly where it left off, while a new build still starts a
-    clean set.
+    `--since now` breaks across restarts: a game finishing moments before a
+    `bot down` would be skipped forever. Anchoring to the *version* means a
+    restart resumes exactly where it left off, while a new build still starts
+    a clean set.
 
     Parameters
     ----------
     version : str
         Engine build label.
     cuts_path : str
-        JSON file mapping version -> first-seen epoch timestamp.
+        JSON file mapping version -> first-seen timestamp.
     record : bool, optional
-        Whether an unseen version may be written. False for read-only
-        queries, which must not invent a deployment that never happened.
+        May an unseen version be written? False for read-only queries, which
+        must not invent a deployment that never happened.
 
     Returns
     -------
@@ -147,13 +136,11 @@ def version_cut(version: str, cuts_path: str, record: bool = True) -> float:
             cuts = {}
     if version not in cuts:
         if not record:
-            # A query about a version that was never deployed -- typically
-            # because the working tree is dirty, so the rev carries a
-            # "-dirty" suffix the running watcher does not have. Fall back to
+            # A version that was never deployed, usually because a dirty tree
+            # adds a "-dirty" suffix the running watcher lacks. Fall back to
             # the most recent real cut, which is the deployment actually
-            # playing. Returning 0.0 instead would put every historical game
-            # "in scope" and leave `bot down` waiting on a backlog that is
-            # not its to drain.
+            # playing. 0.0 would put every historical game in scope and leave
+            # `bot down` waiting on a backlog that is not its to drain.
             return max(cuts.values()) if cuts else 0.0
         cuts[version] = time.time()
         os.makedirs(os.path.dirname(cuts_path) or '.', exist_ok=True)
@@ -164,23 +151,11 @@ def version_cut(version: str, cuts_path: str, record: bool = True) -> float:
 
 def log(message: str, log_path: str) -> None:
     """
-    Append one timestamped line to the watcher's log, and echo it to a terminal.
+    Append one timestamped line to the log, echoing it to a terminal.
 
-    `bot up` starts the watcher with stdout already redirected into
-    `log_path`, so printing unconditionally would record every line twice. The
-    print is only useful when a human is watching, which is what `isatty()`
-    tests.
-
-    Parameters
-    ----------
-    message : str
-        Text to record.
-    log_path : str
-        File to append to.
-
-    Returns
-    -------
-    None
+    `bot up` redirects stdout into `log_path` already, so printing
+    unconditionally would record every line twice; `isatty()` is the test for
+    "a human is watching".
     """
     line = f'{time.strftime("%Y-%m-%d %H:%M:%S")} {message}'
     if sys.stdout.isatty():
@@ -191,44 +166,28 @@ def log(message: str, log_path: str) -> None:
 
 def bot_is_playing() -> bool:
     """
-    Report whether lichess-bot currently has a game in progress.
+    Is lichess-bot in a game right now?
 
-    Returns
-    -------
-    bool
-        True when an engine subprocess is alive, which is the cheapest
-        reliable proxy for "a game is being played right now".
+    A live engine subprocess is the cheapest reliable proxy for one.
     """
     try:
         found = subprocess.run(['pgrep', '-f', ENGINE_PROCESS_PATTERN],
                                capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
-        # Cannot tell -- assume busy. Delaying analysis is harmless; running
-        # it during a live game is not.
+        # Cannot tell, so assume busy: delaying analysis is harmless, running
+        # it during a live game is not
         return True
-    # pgrep matches this process too when it was started with the module path,
-    # so discount this pid.
+    # pgrep matches this process too, so discount its pid
     pids = {line for line in found.stdout.split() if line != str(os.getpid())}
     return bool(pids)
 
 
 def already_done(output_path: str) -> set[str]:
     """
-    Read back which games have already been analysed.
+    The basenames of games already analysed.
 
-    Deriving this from the output file rather than a side-car state file is
-    what makes the watcher safely restartable: there is nothing that can
-    disagree with the data.
-
-    Parameters
-    ----------
-    output_path : str
-        Path to the JSON Lines output.
-
-    Returns
-    -------
-    set of str
-        Basenames of games already present.
+    Read from the output file rather than a side-car state file, which is what
+    makes the watcher safely restartable: nothing can disagree with the data.
     """
     done: set[str] = set()
     if not os.path.exists(output_path):
@@ -238,50 +197,37 @@ def already_done(output_path: str) -> set[str]:
             try:
                 done.add(json.loads(line)['file'])
             except (json.JSONDecodeError, KeyError):
-                continue  # A torn last line from a kill; ignore it.
+                continue  # a torn last line from a kill
     return done
 
 
 def parse_clocks(text: str) -> list[float]:
-    """
-    Extract the clock reading after each move from a Lichess PGN.
-
-    Parameters
-    ----------
-    text : str
-        Full PGN text.
-
-    Returns
-    -------
-    list of float
-        Seconds remaining after each half-move, in order.
-    """
+    """Seconds remaining after each half-move, from a Lichess PGN's `%clk`."""
     return [int(h) * 3600 + int(m) * 60 + float(s)
             for h, m, s in CLOCK_PATTERN.findall(text)]
 
 
 def seconds_spent(clocks: list[float], index: int, increment: float) -> float:
     """
-    Work out how long one move actually took.
+    How long one move actually took.
 
-    A clock reading is what remained *after* the move, so the time spent is
-    the drop from the same player's previous reading, with the increment
-    (which was added on completion) taken back off.
+    A reading is what remained *after* the move, so the time spent is the drop
+    from the same player's previous reading, less the increment that was
+    credited on completion.
 
     Parameters
     ----------
     clocks : list of float
-        Per-half-move clock readings.
+        Per-half-move readings.
     index : int
         Half-move index.
     increment : float
-        Increment in seconds.
 
     Returns
     -------
     float
-        Seconds spent, or -1.0 when it cannot be determined (the first two
-        half-moves have no previous reading for that player).
+        Seconds, or -1.0 when unknowable — the first two half-moves have no
+        previous reading for their player.
     """
     if index < 2 or index >= len(clocks):
         return -1.0
@@ -291,25 +237,24 @@ def seconds_spent(clocks: list[float], index: int, increment: float) -> float:
 def analyse(path: str, engine: UciEngineClient, depth: int,
             version: str) -> dict | None:
     """
-    Grade one finished game and return everything worth keeping about it.
+    Grade one finished game and return everything worth keeping.
 
     Parameters
     ----------
     path : str
-        PGN file to analyse.
+        The PGN to analyse.
     engine : UciEngineClient
         A ready Stockfish client.
     depth : int
-        Fixed search depth per position.
+        Fixed depth per position.
     version : str
-        Engine build that played the game; stamped into the record so an
-        analysis file can never silently average two different engines.
+        The build that played it, stamped in so the file can never silently
+        average two engines.
 
     Returns
     -------
     dict or None
-        A record ready to serialise, or None when the file is unparseable or
-        the bot did not play in it.
+        None when the file will not parse or the bot did not play in it.
     """
     text = open(path, encoding='utf-8', errors='replace').read()
 
@@ -350,8 +295,8 @@ def analyse(path: str, engine: UciEngineClient, depth: int,
             increment = 0.0
     clocks = parse_clocks(text)
 
-    # Each position is evaluated once and reused as the "after" of one move
-    # and the "before" of the next.
+    # Each position is evaluated once: the "after" of one move is the
+    # "before" of the next
     evals: list[int] = []
     for i in range(len(uci_moves) + 1):
         _best, score, is_mate = engine.analyse(uci_moves[:i], depth)
@@ -361,7 +306,7 @@ def analyse(path: str, engine: UciEngineClient, depth: int,
     for i, by_white in enumerate(movers):
         swing = evals[i] - evals[i + 1] if by_white else evals[i + 1] - evals[i]
         loss = min(max(swing, 0), MAX_CPL)
-        # Win% is always from the point of view of whoever just moved.
+        # Win% is from the point of view of whoever just moved
         before = win_percent(evals[i] if by_white else -evals[i])
         after = win_percent(evals[i + 1] if by_white else -evals[i + 1])
         moves.append({
@@ -416,13 +361,7 @@ def analyse(path: str, engine: UciEngineClient, depth: int,
 
 
 def main() -> None:
-    """
-    Watch the record directory and analyse finished games as they appear.
-
-    Returns
-    -------
-    None
-    """
+    """Watch the record directory and grade finished games as they appear."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--records', default=DEFAULT_RECORDS)
     parser.add_argument('--output', default=DEFAULT_OUTPUT)
@@ -451,9 +390,8 @@ def main() -> None:
     since = 0.0
     if args.since == 'auto':
         # A query must not *create* a cut. `bot down` calls --pending, and
-        # registering there would stamp whatever HEAD happened to be at
-        # shutdown as a deployed version -- inventing versions that never
-        # played a game and muddying the file the analysis depends on.
+        # registering there would stamp whatever HEAD was at shutdown as a
+        # deployed version, inventing builds that never played a game.
         since = version_cut(version, args.cuts, record=not args.pending)
     elif args.since == 'now':
         since = time.time()
@@ -491,7 +429,7 @@ def main() -> None:
 
             if pending and (args.once or not bot_is_playing()):
                 if not args.once:
-                    # Let a new game claim the CPU first if one is starting.
+                    # Let a starting game claim the CPU first
                     time.sleep(IDLE_GRACE_SECONDS)
                     if bot_is_playing():
                         continue
@@ -505,8 +443,8 @@ def main() -> None:
                 try:
                     record = analyse(path, engine, args.depth, version)
                 except EngineClientError as exc:
-                    # Stockfish died; drop the client so the next pass
-                    # respawns it, and try this game again then.
+                    # Stockfish died: drop the client so the next pass
+                    # respawns it and retries this game
                     log(f'engine error on {os.path.basename(path)}: {exc}',
                         args.log)
                     engine = None
@@ -517,8 +455,8 @@ def main() -> None:
                               'error': repr(exc)}
 
                 if record is None:
-                    # Not our game, or unparseable. Record that so it is not
-                    # retried on every pass forever.
+                    # Not our game, or unparseable. Record it so it is not
+                    # retried forever.
                     record = {'file': os.path.basename(path), 'skipped': True}
 
                 with open(args.output, 'a', encoding='utf-8') as handle:

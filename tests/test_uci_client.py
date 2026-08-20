@@ -1,9 +1,8 @@
 """
-Test suite for the UCI engine subprocess client (uci_client.py).
+The UCI engine subprocess client.
 
-The client is spawned with the current CPython interpreter, so these tests
-run everywhere; when PyPy is installed the GUI uses the exact same protocol
-path, just with a different interpreter hosting uci.py.
+Spawned with the current interpreter so these run everywhere; with PyPy
+installed the GUI takes the same protocol path, only hosted elsewhere.
 """
 import sys
 
@@ -24,7 +23,7 @@ def client():
 
 
 def test_search_from_startpos_returns_legal_move(client):
-    """Verify the engine answers with a move that is legal in the position."""
+    """The engine answers with a move that is legal in the position."""
     best = client.search_from_moves([], depth=2, movetime=3.0)
 
     gs = GameState()
@@ -36,25 +35,25 @@ def test_search_from_startpos_returns_legal_move(client):
 
 
 def test_search_replays_move_list(client):
-    """Verify the engine finds the mate after replaying a game's moves.
+    """
+    The engine finds the mate after replaying a game's moves.
 
-    After 1. f3 e5 2. g4 the only sane answer is Qh4#, so the reply also
-    proves the 'position startpos moves ...' replay reached the right
-    position (any desync would make d8h4 illegal or unattractive).
+    After 1.f3 e5 2.g4 the only answer is Qh4#, so the reply also proves the
+    replay reached the right position — a desync would make d8h4 illegal.
     """
     best = client.search_from_moves(['f2f3', 'e7e5', 'g2g4'], depth=2, movetime=3.0)
     assert best == 'd8h4'
 
 
 def test_new_game_resets_cleanly(client):
-    """Verify ucinewgame keeps the protocol conversational."""
+    """Ucinewgame keeps the protocol conversational."""
     client.new_game()
     best = client.search_from_moves(['e2e4'], depth=1, movetime=3.0)
     assert len(best) in (4, 5)  # e7e5-style, or a7a8q-style with promotion
 
 
 def test_dead_engine_raises():
-    """Verify a closed engine surfaces EngineClientError, not a hang."""
+    """A closed engine surfaces EngineClientError, not a hang."""
     engine = uci_client.UciEngineClient([sys.executable, *uci_client.UCI_MODULE_ARGS])
     engine.close()
     with pytest.raises(uci_client.EngineClientError):
@@ -62,7 +61,7 @@ def test_dead_engine_raises():
 
 
 def test_resolve_engine_command_shape():
-    """Verify auto-detection returns a spawnable command vector or None."""
+    """Auto-detection returns a spawnable command vector or None."""
     command = uci_client.resolve_engine_command()
     assert command is None or (
         isinstance(command, list)

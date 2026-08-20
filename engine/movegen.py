@@ -1,22 +1,21 @@
 """
-Move generation: turning a position into the list of moves that are legal in it.
+Move generation: turning a position into the moves that are legal in it.
 
-Two phases, unchanged from when this lived inside `GameState`:
+Two phases:
 
 1. Generate pseudo-legal moves for each piece.
 2. Filter them through pin and check logic so only legal moves survive.
 
-These are free functions taking a `GameState` rather than methods on it, which
-is what keeps the split one-way — `engine.board` never imports this module.
-Attack detection stayed behind in `board`, because pins and checks are
-properties of a position and `make_move` needs them to annotate check for SAN.
+These are free functions taking a `GameState`, not methods on it — that is what
+keeps `engine.board` free of any import of this module. Attack detection stayed
+in `board`, because pins and checks are properties of a position.
 
-There are two shapes of output, and the caller picks with `for_ai`:
+The caller picks the output shape with `for_ai`:
 
 - `for_ai=False` returns `Move` objects, for the UI, SAN and the move log.
 - `for_ai=True` returns 5-tuples `(start_row, start_col, end_row, end_col,
-  move_type)`, which is what the search expands. It also skips threefold
-  hashing, because the search tracks repetition itself via Zobrist keys.
+  move_type)` for the search, and skips threefold hashing — the search tracks
+  repetition itself via Zobrist keys.
 """
 from engine.board import (
     ALL_DIRECTIONS, BISHOP, BK, BP, BR,
@@ -25,38 +24,27 @@ from engine.board import (
     WK, WP, WR, _KNIGHT_ATTACKS, _SLIDE_RAYS,
 )
 
-# Type alias for the lightweight move format the search expands
+# The lightweight move format the search expands
 MoveTuple = tuple[int, int, int, int, int]
 
 
 def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = False) -> list:
     """
-    Generate all legal moves in the current position.
-
-    Calculates checks and pins to filter pseudo-legal moves, ensuring
-    no move leaves the king in check. Returns either Move objects for UI
-    or lightweight tuples for AI processing.
+    All legal moves in the current position.
 
     Parameters
     ----------
     for_ai : bool, optional
-        Flag to toggle output format. If False, returns Move objects with
-        notation metadata and draw-rule enforcement. If True, returns
-        lightweight 5-element tuples and skips draw-rule hashing entirely,
-        because the search layer handles repetition via Zobrist keys.
+        False returns `Move` objects with notation and draw-rule enforcement;
+        True returns 5-tuples and skips draw-rule hashing.
     captures_only : bool, optional
-        If True, generate only "noisy" moves — captures, en passant, and
-        promotions — without ever materializing quiet moves. This is the
-        quiescence-search fast path: most
-        search nodes are quiescence nodes, and skipping quiet moves there
-        saves both the generation and the later filtering work. Ignored
-        while in check, where the complete evasion list is returned so an
-        empty result still reliably means checkmate.
+        Generate only noisy moves — captures, en passant, promotions — and
+        never materialize quiet ones. The quiescence fast path. Ignored while
+        in check, so an empty result still reliably means checkmate.
 
     Returns
     -------
     list of Move or list of tuple of int
-        The legal moves available to the side to move.
     """
     moves = []
     gs.in_check, gs.pins, gs.checks = gs.check_pins_checks()
@@ -73,7 +61,7 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
             piece_checking = gs.board[check_row][check_col]
             valid_squares = set()
 
-            # If checking piece is a knight, block is impossible; must capture or move king
+            # A knight check cannot be blocked: capture it or move the king
             if PIECE_TYPE[piece_checking] == KNIGHT:
                 valid_squares = {(check_row, check_col)}
             else:
@@ -83,11 +71,10 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
                     if valid_square == (check_row, check_col):
                         break
 
-            # Remove moves that don't block the check, capture the checker, or move the king.
-            # En passant is the exception: the captured pawn sits beside the landing square,
-            # not on it, so when a just-double-pushed pawn gives check the capture that removes
-            # it lands "behind" the checker (not in valid_squares) yet still resolves the check.
-            # The captured pawn is on (start_row, end_col); spare the move when that is the checker.
+            # Drop moves that neither block, capture the checker, nor move the
+            # king. En passant is the exception: the captured pawn sits beside
+            # the landing square, so a capture of a just-pushed checking pawn
+            # lands outside `valid_squares` yet still resolves the check.
             for i in range(len(moves) - 1, -1, -1):
                 if for_ai:
                     start_row, start_col, end_row, end_col, move_type = moves[i]
@@ -110,18 +97,17 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
     else:
         moves = _all_pseudo_legal_moves(gs, for_ai=for_ai, captures_only=captures_only)
 
-    # Filter out invalid En Passant moves that expose a horizontal pin.
-    # This runs before mate/stalemate evaluation so an illegal en passant
-    # can never masquerade as the "only" escape move.
+    # En passant can expose a horizontal pin (two pawns leave the rank at
+    # once), which the pin scan cannot see. Test it by playing the move. Runs
+    # before the mate/stalemate check so an illegal one cannot pose as the
+    # only escape.
     for i in range(len(moves) - 1, -1, -1):
         if for_ai:
             if moves[i][4] == 2:  # En Passant move type index
                 undo_package = gs.make_ai_move(moves[i])
-                # make_ai_move switches the turn to the enemy. We must switch it back
-                # momentarily to check if our own king is in check.
+                # The move flipped the turn; flip back to scan our own king
                 gs.white_to_move = not gs.white_to_move
                 in_check, _, _ = gs.check_pins_checks()
-                # Revert the turn back before unmaking the move entirely
                 gs.white_to_move = not gs.white_to_move
                 gs.unmake_ai_move(moves[i], undo_package)
                 if in_check:
@@ -136,11 +122,9 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
                 if in_check:
                     del moves[i]
 
-    # Evaluate Checkmate or Stalemate statuses. Checkmate stays reliable
-    # under captures_only (in check the full evasion list was generated),
-    # but an empty captures-only list says nothing about stalemate — the
-    # quiet moves were simply never generated — so the flags are left
-    # untouched in that case.
+    # Checkmate stays reliable under captures_only, since being in check
+    # generates the full evasion list. Stalemate does not: an empty
+    # captures-only list just means no quiet moves were generated.
     if len(moves) == 0:
         if gs.in_check:
             gs.is_checkmate = True
@@ -150,16 +134,16 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
         gs.is_checkmate = False
         gs.is_stalemate = False
 
-        # Draw conditions (50-move limit or 3-fold repetition).
-        # Skipped for AI: make_ai_move doesn't maintain these logs, and
-        # hashing the whole board at every node would dominate search time.
+        # 50-move and threefold draws. Skipped for the AI: `make_ai_move`
+        # keeps no such logs, and hashing the board per node would dominate.
         if not for_ai:
             current_state = gs.get_board_state()
             if gs.halfmove_clock >= 100 or gs.state_counts.get(current_state, 0) >= 3:
                 gs.is_stalemate = True
                 moves = []
 
-    # Calculate Ambiguous Notation mapping for UI
+    # SAN disambiguation: when two identical pieces can reach a square, name
+    # the file, else the rank, else both
     if not for_ai and len(moves) > 0:
         move_map: dict[tuple, list[Move]] = {}
         for move in moves:
@@ -187,7 +171,7 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
     return moves
 
 def _all_pseudo_legal_moves(gs: GameState, for_ai: bool = False, captures_only: bool = False) -> list:
-    """Scan active pieces and fetch logic bounds for pseudo-legal moves."""
+    """Pseudo-legal moves for every piece of the side to move."""
     possible_moves: list = []
     active_pieces: set[tuple[int, int]] = gs.white_pieces if gs.white_to_move else gs.black_pieces
     board = gs.board
@@ -204,7 +188,7 @@ def _pawn_moves(
         gs: GameState, row: int, col: int, possible_moves: list,
         for_ai: bool = False, captures_only: bool = False
 ) -> None:
-    """Get all pseudo-legal moves for a pawn at the specified location."""
+    """Pseudo-legal pawn moves: pushes, captures, en passant, promotions."""
     move_amount = -1 if gs.white_to_move else 1
     start_row = 6 if gs.white_to_move else 1
     back_row = 0 if gs.white_to_move else 7
@@ -219,7 +203,7 @@ def _pawn_moves(
     def _add_move(end_row: int, end_col: int) -> None:
         if _is_back_row:
             if for_ai:
-                # Append 4 promotion tuple states: 3=Q, 4=R, 5=B, 6=N
+                # One move per promotion piece: 3=Q, 4=R, 5=B, 6=N
                 for m_type in (3, 4, 5, 6):
                     possible_moves.append((row, col, end_row, end_col, m_type))
             else:
@@ -238,8 +222,8 @@ def _pawn_moves(
                     Move.normal((row, col), (end_row, end_col), gs.board)
                 )
 
-    # Pushes are quiet moves — except a push to the back row, which is a
-    # promotion and therefore "noisy" even for a captures-only caller
+    # Pushes are quiet, except a push to the back row: that is a promotion,
+    # so it is noisy enough for a captures-only caller
     if gs.board[row + move_amount][col] == EMPTY and (not captures_only or _is_back_row):
         if not piece_pinned or pin_direction == (-1, 0) or pin_direction == (1, 0):
             _add_move(row + move_amount, col)
@@ -272,21 +256,21 @@ def _rook_moves(
         gs: GameState, row: int, col: int, possible_moves: list,
         for_ai: bool = False, captures_only: bool = False
 ) -> None:
-    """Get all pseudo-legal moves for a rook at the specified location."""
+    """Pseudo-legal rook moves."""
     _sliding_moves(gs, row, col, possible_moves, ORTHOGONAL_DIRECTIONS, for_ai, captures_only)
 
 def _bishop_moves(
         gs: GameState, row: int, col: int, possible_moves: list,
         for_ai: bool = False, captures_only: bool = False
 ) -> None:
-    """Get all pseudo-legal moves for a bishop at the specified location."""
+    """Pseudo-legal bishop moves."""
     _sliding_moves(gs, row, col, possible_moves, DIAGONAL_DIRECTIONS, for_ai, captures_only)
 
 def _queen_moves(
         gs: GameState, row: int, col: int, possible_moves: list,
         for_ai: bool = False, captures_only: bool = False
 ) -> None:
-    """Get all pseudo-legal moves for a queen at the specified location."""
+    """Pseudo-legal queen moves: rook plus bishop."""
     _rook_moves(gs, row, col, possible_moves, for_ai, captures_only)
     _bishop_moves(gs, row, col, possible_moves, for_ai, captures_only)
 
@@ -299,7 +283,7 @@ def _sliding_moves(
         for_ai: bool = False,
         captures_only: bool = False
 ) -> None:
-    """Helper method to iterate ray directions for sliding pieces (Rook, Bishop, Queen)."""
+    """Walk each ray outward until it hits a piece or the edge."""
     piece_pinned = False
     pin_direction: tuple[int, int] | tuple[()] = ()
     if (row, col) in gs.pins:
@@ -311,17 +295,16 @@ def _sliding_moves(
     rays = _SLIDE_RAYS[row][col]
 
     for d in directions:
-        # Skip whole rays early when pinned off-axis (saves the inner loop)
+        # A pinned piece may only move along the pin ray
         if piece_pinned and pin_direction != (d[0], d[1]) and pin_direction != (-d[0], -d[1]):
             continue
 
-        # Precomputed ray for this direction (see board._SLIDE_RAYS): the
-        # squares and their order are exactly what the outward walk produced.
+        # Precomputed ray (board._SLIDE_RAYS): same squares, same order
         for end_row, end_col in rays[d]:
             end_piece = board[end_row][end_col]
             if end_piece == EMPTY:
-                # Quiet slide: skip the append for captures-only
-                # callers but keep walking the ray toward a capture
+                # Quiet slide: captures-only callers skip the append but
+                # keep walking, since a capture may lie further along
                 if not captures_only:
                     if for_ai:
                         possible_moves.append((row, col, end_row, end_col, 0))
@@ -340,8 +323,8 @@ def _knight_moves(
         gs: GameState, row: int, col: int, possible_moves: list,
         for_ai: bool = False, captures_only: bool = False
 ) -> None:
-    """Get all pseudo-legal moves for a knight at the specified location."""
-    # A pinned knight can never move: it cannot stay on the pin ray
+    """Pseudo-legal knight moves."""
+    # A pinned knight can never move: no knight hop stays on a ray
     if (row, col) in gs.pins:
         return
 
@@ -360,7 +343,7 @@ def _king_moves(
         gs: GameState, row: int, col: int, possible_moves: list,
         for_ai: bool = False, captures_only: bool = False
 ) -> None:
-    """Get all pseudo-legal normal moves for a king validating safe surrounding squares."""
+    """King steps to adjacent squares that are not attacked."""
     board = gs.board
     enemy_lo, enemy_hi = (BP, BK) if gs.white_to_move else (WP, WK)
 
@@ -369,8 +352,7 @@ def _king_moves(
         end_col = col + d[1]
         if 0 <= end_row < 8 and 0 <= end_col < 8:
             end_piece = board[end_row][end_col]
-            # The captures-only test runs before the attack scan: skipping
-            # quiet squares early also skips their is_square_attacked cost
+            # Test captures-only first, so quiet squares skip the attack scan
             if (enemy_lo <= end_piece <= enemy_hi) or (end_piece == EMPTY and not captures_only):
                 if not gs.is_square_attacked(end_row, end_col):
                     if for_ai:
@@ -380,13 +362,12 @@ def _king_moves(
 
 def _castle_moves(gs: GameState, row: int, col: int, possible_moves: list, for_ai: bool = False) -> None:
     """
-    Identify available castling moves bound by legal logic and piece configurations.
+    Castling moves, if legal.
 
-    White and Black castling differ only by home rank and piece color, so
-    both sides share one implementation: each wing needs its castling
-    right intact, the squares between king and rook empty, the rook still
-    home, and the king's path (its square plus the two it crosses) safe
-    from attack.
+    Both colours share one implementation — they differ only by home rank.
+    A wing needs its right intact, empty squares between king and rook, the
+    rook still home, and the king's path (its square plus the two it crosses)
+    unattacked.
     """
     if gs.white_to_move:
         home, rook = 7, WR
@@ -424,9 +405,8 @@ def _castle_moves(gs: GameState, row: int, col: int, possible_moves: list, for_a
             possible_moves.append(Move.castle((home, 4), (home, 2), board))
 
 
-# Dispatch keyed by the 1-6 piece-type index (see PIECE_TYPE). A module
-# constant rather than a dict of bound methods rebuilt per `GameState`, which
-# would pay for the rebuild on every position for no change in behaviour.
+# Dispatch keyed by the 1-6 piece-type index. A module constant, not a dict of
+# bound methods rebuilt per `GameState`.
 _MOVE_FUNCTIONS = {
     PAWN: _pawn_moves,
     ROOK: _rook_moves,

@@ -1,6 +1,6 @@
 """
-Test suite covering piece movement logic, move validity,
-and special mechanics (En Passant, Castling, Promotion).
+Piece movement, move legality, and the special cases: en passant, castling,
+promotion.
 """
 import random
 
@@ -9,7 +9,7 @@ from engine.movegen import generate_legal
 
 
 def test_pawn_moves(gs):
-    """Verify standard 1-square and 2-square pawn advances."""
+    """Standard 1-square and 2-square pawn advances."""
     valid_moves = generate_legal(gs)
 
     move_2_squares = Move((6, 4), (4, 4), gs.board)
@@ -20,14 +20,14 @@ def test_pawn_moves(gs):
 
 
 def test_knight_jumps_over_pieces(gs):
-    """Verify knights can jump over friendly and enemy pieces."""
+    """Knights can jump over friendly and enemy pieces."""
     valid_moves = generate_legal(gs)
     knight_move = Move((7, 6), (5, 5), gs.board)
     assert knight_move in valid_moves
 
 
 def test_sliding_piece_blocked(custom_gs):
-    """Verify sliding pieces (Rooks, Bishops, Queens) are blocked by other pieces."""
+    """Sliding pieces (Rooks, Bishops, Queens) are blocked by other pieces."""
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[4][4] = 'wR'  # White rook on e4
     empty_board[4][5] = 'wP'  # White pawn on f4 blocks the right side
@@ -42,7 +42,7 @@ def test_sliding_piece_blocked(custom_gs):
 
 
 def test_pawn_promotion(custom_gs):
-    """Verify pawn is allowed to promote upon reaching the final rank."""
+    """Pawn is allowed to promote upon reaching the final rank."""
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[1][0] = 'wP'  # White pawn on a7
     empty_board[0][4] = 'bK'
@@ -56,7 +56,7 @@ def test_pawn_promotion(custom_gs):
 
 
 def test_en_passant(gs):
-    """Verify standard en passant capture sequence."""
+    """Standard en passant capture sequence."""
     gs.make_move(Move((6, 4), (4, 4), gs.board))  # wP e4
     gs.make_move(Move((1, 0), (2, 0), gs.board))  # bP a6 (dummy)
     gs.make_move(Move((4, 4), (3, 4), gs.board))  # wP e5
@@ -69,8 +69,8 @@ def test_en_passant(gs):
 
 def test_en_passant_horizontal_pin_bug(custom_gs):
     """
-    Edge Case: Prevent en passant if removing the capturing and captured pawns
-    exposes the King to a horizontal attack.
+    En passant is illegal when removing both pawns exposes the king along the
+    rank — a pin the ordinary pin scan cannot see.
     """
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[3][0] = 'bR'  # Rook on a5
@@ -88,17 +88,15 @@ def test_en_passant_horizontal_pin_bug(custom_gs):
 
 def test_en_passant_capture_resolves_a_check():
     """
-    Regression: a pawn that gives check by double-pushing can be captured en
-    passant, and that capture is a legal check evasion even though it lands
-    *behind* the checker rather than on its square. The check-evasion filter
-    keys on the destination square, so a naive filter deletes this move and
-    leaves the engine unable to see (or replay) the only capture out of check.
-    In a rated Lichess game that desynchronised the engine's board, after which
-    it played an illegal move and lost. Covers both move pipelines (UI Move
-    objects and AI tuples).
+    A checking double push can be captured en passant.
 
-    Position: White pawn on h4 has just gone h2-h4+, checking the Black king on
-    g5; Black's g4 pawn must be allowed to take en passant onto h3.
+    The capture lands *behind* the checker rather than on it, and the evasion
+    filter keys on the destination square — so a naive filter deletes the only
+    legal escape. In a rated game that desynchronised the board and lost by an
+    illegal move. Covers both move pipelines.
+
+    White has just played h2-h4+ against the king on g5; Black's g4 pawn must
+    be allowed to take on h3.
     """
     gs = GameState.from_fen('8/3p4/R1b5/2P2pkp/2B2npP/4K3/2P3P1/8 b - h3 0 37')
 
@@ -111,8 +109,8 @@ def test_en_passant_capture_resolves_a_check():
 
 def test_queenside_castling_with_b1_attacked(custom_gs):
     """
-    Edge Case: Castling queenside is valid even if the b1/b8 square is attacked,
-    as long as the King does not pass through or land on an attacked square.
+    Queenside castling is legal with b1 attacked: only the king's own path
+    matters, and it never touches that square.
     """
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[7][4] = 'wK'  # e1
@@ -129,7 +127,7 @@ def test_queenside_castling_with_b1_attacked(custom_gs):
 
 
 def test_castling_blocked_by_attack(custom_gs):
-    """Verify castling is blocked if an intermediate square is under attack."""
+    """Castling is blocked if an intermediate square is under attack."""
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[7][4] = 'wK'
     empty_board[7][7] = 'wR'
@@ -145,7 +143,7 @@ def test_castling_blocked_by_attack(custom_gs):
 
 
 def test_lose_castling_rights_on_king_move(custom_gs):
-    """Verify moving the King permanently revokes castling rights."""
+    """Moving the King permanently revokes castling rights."""
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[7][4] = 'wK'
     empty_board[7][0] = 'wR'
@@ -163,9 +161,11 @@ def test_lose_castling_rights_on_king_move(custom_gs):
 # --- Captures-only generation (quiescence fast path) ---
 
 def _noisy_reference(gs):
-    """Reference implementation: filter the full legal AI move list down to
-    the "noisy" subset (captures, en passant, promotions) the way the
-    quiescence search did before the dedicated captures-only generator."""
+    """
+    The noisy subset — captures, en passant, promotions — obtained by
+    filtering the full legal list, as quiescence did before the dedicated
+    generator existed.
+    """
     board = gs.board
     return {
         m for m in generate_legal(gs, for_ai=True)
@@ -174,7 +174,7 @@ def _noisy_reference(gs):
 
 
 def test_captures_only_matches_filter_on_kiwipete():
-    """Verify the captures-only generator agrees with filtering the full
+    """The captures-only generator agrees with filtering the full
     move list in Kiwipete, the classic generation stress position."""
     gs = GameState.from_fen(
         'r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1'
@@ -183,11 +183,10 @@ def test_captures_only_matches_filter_on_kiwipete():
 
 
 def test_captures_only_matches_filter_along_random_walk(gs):
-    """Verify captures-only equivalence at every position of a random game.
-
-    This is the same safety-net idea as the AI-interface random walk: any
-    divergence between the two generation paths (a missed capture, a leaked
-    quiet move) surfaces as a set mismatch within a few dozen plies.
+    """
+    Captures-only matches the filtered reference at every position of a random
+    game — a missed capture or a leaked quiet move shows up within a few dozen
+    plies.
     """
     rng = random.Random(11)
     for _ in range(60):
@@ -199,7 +198,7 @@ def test_captures_only_matches_filter_along_random_walk(gs):
 
 
 def test_captures_only_returns_all_evasions_in_check():
-    """Verify that in check the flag is ignored and every evasion comes back
+    """That in check the flag is ignored and every evasion comes back
     — quiet ones included — so an empty list still reliably means mate."""
     gs = GameState.from_fen('4k3/8/8/8/8/8/4r3/4K3 w - - 0 1')  # Re2+
     evasions = generate_legal(gs, for_ai=True, captures_only=True)
@@ -210,7 +209,7 @@ def test_captures_only_returns_all_evasions_in_check():
 
 
 def test_captures_only_includes_quiet_promotions(custom_gs):
-    """Verify a promotion push (no capture involved) still counts as noisy."""
+    """A promotion push (no capture involved) still counts as noisy."""
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[1][0] = 'wP'  # a7, one step from promotion
     empty_board[7][4] = 'wK'

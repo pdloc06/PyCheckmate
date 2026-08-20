@@ -1,12 +1,10 @@
 """
-Rendering for the game-review feature (chess.com-style "Game Review").
+Rendering for the game review.
 
-This module draws everything the review screen adds on top of the normal
-board rendering: the evaluation bar in the left gutter, the move list with
-per-move quality icons, the quality badge on the moved piece, the engine's
-best-move arrow, and the FEN/PGN import screen. Following the project
-convention, only drawing and hit-testing live here — the event loops that
-drive the review are in main.py.
+Everything the review screen adds on top of the normal board: the eval bar in
+the left gutter, the tagged move list, the quality badge on the moved piece,
+the best-move arrow, and the FEN/PGN import screen. Drawing and hit-testing
+only — the event loops that drive the review live in main.py.
 """
 import subprocess
 import sys
@@ -16,45 +14,37 @@ import config
 from engine import analysis, board
 from gui import graphics, ui
 
-# Move-list layout (mirrors the spirit of ui.draw_move_log, but with an icon
-# column squeezed in front of each move's text)
-REVIEW_LOG_TOP = 56           # Below the panel header
+# Move-list layout: like ui.draw_move_log, plus an icon column before each
+# move's text
+REVIEW_LOG_TOP = 56               # below the panel header
 REVIEW_LOG_LINE_SPACING = 6
-REVIEW_LOG_RESERVED_BOTTOM = 130  # Safe space reserved for the nav buttons
-VARIATION_BAR_HEIGHT = 30     # "Back to game" strip above a variation's moves
+REVIEW_LOG_RESERVED_BOTTOM = 130  # space reserved for the nav buttons
+VARIATION_BAR_HEIGHT = 30         # the "Back to game" strip
 
-# A variation being explored on the review board, as the GUI passes it to
-# the drawing/hit-testing functions: (base, moves, worker, cursor) — the
-# mainline position index it branched from, its moves, its own analyser,
-# and how many of its moves are currently applied to the board.
+# A variation being explored: (base, moves, worker, cursor) — the mainline
+# index it branched from, its moves, its own analyser, and how many of those
+# moves are currently on the board.
 Variation = tuple[int, list[board.Move], analysis.GameAnalysis, int]
 
-# X offsets inside the panel: move number, then icon+text per color column
+# X offsets in the panel: move number, then icon + text per colour column
 _NUM_X = 8
 _WHITE_ICON_X = 44
 _BLACK_ICON_X = 144
 _ICON_TEXT_GAP = 4
 
-# Eval-bar colors: deliberately near-white/near-black so the bar reads as
-# "how much of the game belongs to each side"
+# Near-white and near-black, so the bar reads as "how much of the game belongs
+# to each side"
 _BAR_WHITE = pg.Color('#f0f0f0')
 _BAR_BLACK = pg.Color('#454341')
 
 
 def panel_x() -> int:
-    """Left edge of the review side panel (board offset by the eval bar)."""
+    """Left edge of the review panel, past the board and the eval bar."""
     return config.BOARD_LEFT + config.BOARD_WIDTH
 
 
 def get_review_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect, pg.Rect]:
-    """
-    Calculate the bounding rectangles for the review screen's buttons.
-
-    Returns
-    -------
-    tuple
-        Four pygame.Rect objects: (exit_btn, prev_btn, next_btn, flip_btn).
-    """
+    """Rects for the review buttons: (exit, prev, next, flip)."""
     x = panel_x()
     width = config.MOVE_LOG_PANEL_WIDTH
     exit_btn = pg.Rect(x + 10, config.HEIGHT - 120, width - 20, 30)
@@ -71,26 +61,26 @@ def _log_window(
     top_y: int,
 ) -> tuple[int, int]:
     """
-    Work out which slice of move-list lines is visible.
+    Which slice of move-list lines is visible.
 
-    Keeps the line holding the currently displayed move inside the window
-    (with one line of context below it) so navigation always stays in view.
+    Keeps the current move's line in the window, with one line of context
+    below it, so navigation never scrolls out of view.
 
     Parameters
     ----------
     total_lines : int
-        Number of full-move lines in the log.
+        Full-move lines in the log.
     current_line : int
-        Index of the line holding the currently displayed half-move.
+        The line holding the displayed half-move.
     item_height : int
         Pixel height of one line.
     top_y : int
-        Where the list starts (lower when the variation strip is shown).
+        Where the list starts; lower when the variation strip is shown.
 
     Returns
     -------
     tuple of int
-        (start_line, max_lines) of the visible window.
+        `(start_line, max_lines)`.
     """
     view_height = config.MOVE_LOG_PANEL_HEIGHT - top_y - REVIEW_LOG_RESERVED_BOTTOM
     max_lines = max(1, view_height // item_height)
@@ -102,15 +92,8 @@ def _log_window(
 
 def get_variation_back_rect() -> pg.Rect:
     """
-    Calculate the bounding rectangle of the "Back to game" strip.
-
-    Shown above the move list while a variation is being explored; clicking
-    it abandons the variation and returns to the mainline.
-
-    Returns
-    -------
-    pg.Rect
-        The strip's rect, spanning the width of the review panel.
+    Rect of the "Back to game" strip, shown above the move list while a
+    variation is open. Clicking it abandons the variation.
     """
     return pg.Rect(
         panel_x() + 10, REVIEW_LOG_TOP,
@@ -126,21 +109,21 @@ def _rows_geometry(
     top_y: int,
 ) -> tuple[int, int, int, int]:
     """
-    Shared scroll math for the move rows (drawing and hit-testing).
+    Scroll math shared by the row drawing and the click hit-testing.
 
-    Rows are grouped into full-move lines by *global* half-move index, so a
-    variation that starts on Black's move still lines up under its move
-    number, with the White cell left blank.
+    Rows group into full-move lines by *global* half-move index, so a
+    variation starting on Black's move still lines up under its move number
+    with the White cell blank.
 
     Parameters
     ----------
     moves_count : int
-        Number of half-moves in the displayed list.
+        Half-moves in the displayed list.
     first_global : int
-        Global half-move index of the list's first move (0 for the
-        mainline; the branch point for a variation).
+        Global index of the list's first move: 0 for the mainline, the branch
+        point for a variation.
     selected : int
-        List-local index of the highlighted move, or -1 for none.
+        List-local index of the highlighted move, or -1.
     item_height : int
         Pixel height of one line.
     top_y : int
@@ -149,9 +132,7 @@ def _rows_geometry(
     Returns
     -------
     tuple of int
-        (first_line, total_lines, start_offset, max_lines) — the first
-        global line number, how many lines the list spans, and the visible
-        window within them.
+        `(first_line, total_lines, start_offset, max_lines)`.
     """
     first_line = first_global // 2
     last_global = first_global + max(moves_count, 1) - 1
@@ -171,31 +152,25 @@ def _draw_move_rows(
     first_global: int,
 ) -> None:
     """
-    Draw a list of tagged moves as numbered full-move rows.
+    Draw tagged moves as numbered full-move rows.
 
-    Used for both the mainline and a variation: the only difference is the
-    global half-move index the list starts at.
+    Serves the mainline and a variation alike; they differ only in the global
+    half-move index the list starts at.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface.
     moves : list of board.Move
-        The half-moves to render, in order.
+        The half-moves, in order.
     tags : list of str or None
-        Quality tag per move (None while its analysis is pending).
+        Quality tag per move; None while its analysis is pending.
     selected : int
-        List-local index of the move to highlight, or -1 for none.
+        List-local index to highlight, or -1.
     font : pygame.font.Font
-        Font for the rows.
     top_y : int
         Where the list starts on screen.
     first_global : int
-        Global half-move index of `moves[0]` (0 for the mainline).
-
-    Returns
-    -------
-    None
+        Global index of `moves[0]`; 0 for the mainline.
     """
     x = panel_x()
     item_height = font.get_height() + REVIEW_LOG_LINE_SPACING
@@ -219,7 +194,7 @@ def _draw_move_rows(
         for half, icon_x in ((0, _WHITE_ICON_X), (1, _BLACK_ICON_X)):
             index = line * 2 + half - first_global
             if not 0 <= index < len(moves):
-                continue  # e.g. a variation starting on Black's half-move
+                continue  # e.g. a variation starting on Black's move
 
             is_selected = index == selected
             if is_selected:
@@ -250,38 +225,31 @@ def draw_review_panel(
     variation: Variation | None = None,
 ) -> None:
     """
-    Draw the review side panel: header, tagged move list, and nav buttons.
+    Draw the review panel: header, tagged move list, nav buttons.
 
-    While a variation is being explored, the panel shows the variation's
-    moves (with their own analysis) below a "Back to game" strip instead of
-    the mainline list.
+    While a variation is open the panel shows its moves and its own analysis
+    below a "Back to game" strip, in place of the mainline list.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface.
     moves : list of board.Move
-        Every move of the reviewed game, in order.
+        Every move of the reviewed game.
     game_analysis : analysis.GameAnalysis
-        The background analyser (provides tags, progress, and accuracy).
+        Supplies tags, progress and accuracy.
     cursor : int
-        Number of mainline moves currently applied to the displayed board;
-        the half-move `cursor - 1` is highlighted as active.
+        Mainline moves currently on the board; half-move `cursor - 1` is
+        highlighted.
     font : pygame.font.Font
-        Font for all panel text.
     variation : Variation, optional
-        The variation being explored, if any (see the `Variation` alias).
-
-    Returns
-    -------
-    None
+        The variation being explored, if any.
     """
     x = panel_x()
     panel_rect = pg.Rect(x, 0, config.MOVE_LOG_PANEL_WIDTH, config.MOVE_LOG_PANEL_HEIGHT)
     pg.draw.rect(screen, config.THEME['panel_bg'], panel_rect)
 
-    # Header: title plus either analysis progress or the final accuracies.
-    # A variation in progress reports its own analyser instead.
+    # Header: analysis progress, or the final accuracies. A variation
+    # reports its own analyser.
     title_surf = font.render('Game Review', True, config.THEME['text'])
     screen.blit(title_surf, (x + 10, 8))
     active_analysis = variation[2] if variation is not None else game_analysis
@@ -315,7 +283,7 @@ def draw_review_panel(
             REVIEW_LOG_TOP + VARIATION_BAR_HEIGHT, base
         )
 
-    # Navigation buttons
+    # Nav buttons
     exit_btn, prev_btn, next_btn, flip_btn = get_review_button_rects()
     for btn, label in (
         (exit_btn, '< Exit Review'),
@@ -334,30 +302,29 @@ def get_review_log_click_index(
     variation: Variation | None = None,
 ) -> int | None:
     """
-    Map a click inside the review move list to a half-move index.
+    Map a click in the review move list to a half-move index.
 
-    Uses the exact same layout math as `draw_review_panel`, so a click on a
-    rendered move always resolves to that move. With a variation active the
-    list shows the variation, so the returned index is variation-local.
+    Shares `draw_review_panel`'s layout math, so a click on a rendered move
+    always resolves to that move. With a variation open the index is
+    variation-local.
 
     Parameters
     ----------
     location : tuple of int
-        The (x, y) pixel coordinates of the click.
+        Click position in pixels.
     total_moves : int
-        The number of half-moves in the reviewed game's mainline.
+        Half-moves in the mainline.
     cursor : int
-        Number of mainline moves currently applied (drives the scroll).
+        Mainline moves applied; drives the scroll.
     font : pygame.font.Font
-        The move-list font (determines line height).
+        Determines the line height.
     variation : Variation, optional
-        The variation being explored, if any (must match the drawing call).
+        Must match the drawing call.
 
     Returns
     -------
     int or None
-        The 0-based index of the clicked move in the *displayed* list
-        (mainline or variation), or None when the click was outside it.
+        Index in the *displayed* list, or None for a click outside it.
     """
     if variation is None:
         top_y, first_global, count, selected = REVIEW_LOG_TOP, 0, total_moves, cursor - 1
@@ -392,31 +359,24 @@ def draw_eval_bar(
     font: pg.font.Font,
 ) -> None:
     """
-    Draw the vertical evaluation bar in the gutter left of the board.
+    Draw the evaluation bar in the gutter left of the board.
 
-    The bar splits into a white and a black section whose heights follow the
-    win percentage, with White's section always on the side of the board
-    where White sits (so flipping the board flips the bar too).
+    White's and Black's sections are sized by the win percentage, with
+    White's always on the side of the board White sits on, so flipping the
+    board flips the bar.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface.
     white_share : float
-        White's expected-points share, 0.0-1.0 (0.5 = equal). Callers may
-        smooth this value between frames for the chess.com-style glide.
+        White's expected-points share, 0.0-1.0. Callers may smooth this
+        between frames for a glide.
     eval_text : str
-        Label for the current evaluation, e.g. '+1.3' or 'M5'.
+        The label, e.g. '+1.3' or 'M5'.
     board_flipped : bool
-        Flag indicating whether the board perspective is currently flipped.
     font : pygame.font.Font
-        Small font for the evaluation label.
-
-    Returns
-    -------
-    None
     """
-    # Gutter background, then the bar itself with a small margin
+    # Gutter, then the bar inside it
     gutter = pg.Rect(0, 0, config.BOARD_LEFT, config.HEIGHT)
     pg.draw.rect(screen, config.THEME['panel_bg'], gutter)
 
@@ -434,8 +394,7 @@ def draw_eval_bar(
     pg.draw.rect(screen, _BAR_WHITE, white_rect)
     pg.draw.rect(screen, config.THEME['border'], bar, 1)
 
-    # The label sits at the leading side's end of the bar, colored to
-    # contrast with that side's section
+    # The label sits at the leader's end, coloured to contrast with it
     white_leads = share >= 0.5
     text_color = _BAR_BLACK if white_leads else _BAR_WHITE
     label = font.render(eval_text, True, text_color)
@@ -451,25 +410,16 @@ def draw_move_badge(
     board_flipped: bool,
 ) -> None:
     """
-    Draw the quality badge on the destination square of the shown move.
-
-    Mirrors chess.com's review board, where the tag icon sits on the top
-    right corner of the square the piece landed on.
+    Badge the destination square of the displayed move, top-right corner.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface.
     move : board.Move
-        The move being displayed on the board.
+        The move on display.
     tag : str
-        The move's quality tag (an `engine.analysis` tag constant).
+        An `engine.analysis` tag constant.
     board_flipped : bool
-        Flag indicating whether the board perspective is currently flipped.
-
-    Returns
-    -------
-    None
     """
     icon = config.EVAL_ICONS_BOARD.get(tag)
     if icon is None:
@@ -481,23 +431,10 @@ def draw_move_badge(
 
 def draw_end_badges(screen: pg.Surface, gs: board.GameState, board_flipped: bool) -> None:
     """
-    Draw the end-of-game icons on the kings at the final position.
+    Badge the kings at the final position.
 
-    Checkmate marks the mated king and crowns the winner; a stalemate or
-    other draw marks both kings with the draw badge.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    gs : board.GameState
-        The final position (its checkmate/stalemate flags must be current).
-    board_flipped : bool
-        Flag indicating whether the board perspective is currently flipped.
-
-    Returns
-    -------
-    None
+    Checkmate marks the mated king and crowns the winner; a draw badges both.
+    `gs`'s terminal flags must be current.
     """
     size = config.EVAL_ICON_BOARD_SIZE
 
@@ -527,22 +464,7 @@ def draw_best_move_arrow(
     move_tuple: tuple[int, int, int, int, int],
     board_flipped: bool,
 ) -> None:
-    """
-    Draw a translucent arrow showing the engine's preferred move.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    move_tuple : tuple of int
-        The engine move in the lightweight AI tuple format.
-    board_flipped : bool
-        Flag indicating whether the board perspective is currently flipped.
-
-    Returns
-    -------
-    None
-    """
+    """Draw a translucent arrow along the engine's preferred move."""
     start_row, start_col, end_row, end_col, _ = move_tuple
     half = config.SQ_SIZE // 2
     sx, sy = graphics.board_to_screen(start_row, start_col, board_flipped)
@@ -554,14 +476,14 @@ def draw_best_move_arrow(
         return
     direction = direction.normalize()
 
-    # Draw on a transparent overlay so the arrow blends over the pieces
+    # A transparent overlay, so the arrow blends over the pieces
     overlay = pg.Surface(screen.get_size(), pg.SRCALPHA)
-    arrow_color = (110, 175, 90, 160)  # Soft green, like analysis boards use
+    arrow_color = (110, 175, 90, 160)
 
     head_length = config.SQ_SIZE * 0.45
     head_width = config.SQ_SIZE * 0.42
     shaft_width = config.SQ_SIZE // 6
-    base = end - direction * head_length  # Where the shaft meets the head
+    base = end - direction * head_length  # where the shaft meets the head
 
     normal = pg.math.Vector2(-direction.y, direction.x)
     shaft = [
@@ -579,25 +501,10 @@ def draw_best_move_arrow(
 def draw_review_bars(screen: pg.Surface, gs: board.GameState, font: pg.font.Font,
                      board_flipped: bool) -> None:
     """
-    Draw minimal top/bottom player bars for the review screen.
+    Draw the review's player bars.
 
-    The review has no players or clocks, so the bars just label the colors
+    There are no players or clocks here, so the bars only label the colours
     and mark whose turn the displayed position is.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    gs : board.GameState
-        The displayed position.
-    font : pygame.font.Font
-        Font for the color labels.
-    board_flipped : bool
-        Flag indicating whether the board perspective is currently flipped.
-
-    Returns
-    -------
-    None
     """
     bottom_color = 'b' if board_flipped else 'w'
     top_color = 'w' if board_flipped else 'b'
@@ -631,14 +538,7 @@ def draw_review_bars(screen: pg.Surface, gs: board.GameState, font: pg.font.Font
 # FEN / PGN import screen
 # ----------------------------------------------------------------------
 def get_import_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect, pg.Rect]:
-    """
-    Calculate the bounding rectangles for the import screen's buttons.
-
-    Returns
-    -------
-    tuple
-        Four pygame.Rect objects: (back_btn, paste_btn, clear_btn, analyze_btn).
-    """
+    """Rects for the import buttons: (back, paste, clear, analyze)."""
     back_btn = pg.Rect(20, 20, 90, 34)
     box = get_import_text_box()
     paste_btn = pg.Rect(box.x, box.bottom + 12, 110, 32)
@@ -650,7 +550,7 @@ def get_import_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect, pg.Rect]:
 
 
 def get_import_text_box() -> pg.Rect:
-    """Bounding rectangle of the FEN/PGN text area on the import screen."""
+    """Rect of the FEN/PGN text area."""
     return pg.Rect(40, 140, config.WIDTH - 80, 250)
 
 
@@ -663,26 +563,18 @@ def draw_import_menu(
     mouse_pos: tuple[int, int],
 ) -> None:
     """
-    Draw the Game Analysis import screen (paste a FEN or a PGN).
+    Draw the Game Analysis import screen, where a FEN or PGN is pasted.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface.
-    title_font : pygame.font.Font
-        Large font used for the screen title.
-    font : pygame.font.Font
-        Font for the text area, buttons, and messages.
+    title_font, font : pygame.font.Font
     text : str
-        The current contents of the input buffer.
+        The input buffer.
     error : str or None
-        A parse-failure message to display under the box, if any.
+        A parse failure to show under the box.
     mouse_pos : tuple of int
-        Current mouse position, used for button hover feedback.
-
-    Returns
-    -------
-    None
+        For hover feedback.
     """
     screen.fill(config.THEME['panel_bg'])
 
@@ -693,7 +585,7 @@ def draw_import_menu(
     )
     screen.blit(subtitle, subtitle.get_rect(center=(config.WIDTH // 2, 115)))
 
-    # Text area with the tail of the buffer (long PGNs won't fit whole)
+    # Shows the tail of the buffer; a long PGN will not fit whole
     box = get_import_text_box()
     pg.draw.rect(screen, config.THEME['bar_bg'], box, border_radius=6)
     pg.draw.rect(screen, config.THEME['border'], box, 1, border_radius=6)
@@ -729,21 +621,7 @@ def draw_import_menu(
 
 def _wrap_text(text: str, font: pg.font.Font, max_width: int) -> list[str]:
     """
-    Break a multi-line string into rendered lines that fit `max_width`.
-
-    Parameters
-    ----------
-    text : str
-        The raw text (may contain newlines).
-    font : pygame.font.Font
-        Font that will render the lines (determines pixel widths).
-    max_width : int
-        Maximum pixel width of one rendered line.
-
-    Returns
-    -------
-    list of str
-        The wrapped lines, ready to render one under another.
+    Wrap text to `max_width` pixels in `font`, honouring existing newlines.
     """
     lines: list[str] = []
     for raw_line in text.split('\n'):
@@ -761,23 +639,16 @@ def _wrap_text(text: str, font: pg.font.Font, max_width: int) -> list[str]:
 
 def get_clipboard_text() -> str:
     """
-    Fetch text from the system clipboard as robustly as possible.
+    Clipboard text, or '' when there is none readable.
 
-    Tries pygame-ce's scrap API first, then falls back to the macOS
-    `pbpaste` utility, so paste works even when SDL's clipboard support
-    is unavailable.
-
-    Returns
-    -------
-    str
-        The clipboard contents, or an empty string when nothing readable
-        is there.
+    Tries pygame-ce's scrap API, then falls back to macOS `pbpaste`, so paste
+    works even where SDL's clipboard support is not available.
     """
     try:
         text = pg.scrap.get_text()
         if text:
             return text
-    except Exception:  # scrap can fail in many backend-specific ways
+    except Exception:  # scrap fails in many backend-specific ways
         pass
     if sys.platform == 'darwin':
         try:

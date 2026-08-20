@@ -1,9 +1,6 @@
 """
-Global configuration and asset caches for the chess program.
-
-This module defines the static dimensions, framerate, color theme, and
-initializes the global dictionaries used for caching images and text
-surfaces to optimize rendering performance.
+Global configuration and asset caches: dimensions, framerate, theme colors,
+AI limits, and the image/text surface caches used for rendering.
 """
 import pygame as pg
 
@@ -15,9 +12,8 @@ MOVE_LOG_PANEL_WIDTH = 250
 PLAYER_BAR_HEIGHT = 40
 BOARD_TOP = PLAYER_BAR_HEIGHT  # Vertical pixel offset where the board starts
 
-# Horizontal pixel offset where the board starts. Zero during normal play;
-# the review screen sets it to EVAL_BAR_WIDTH (and resizes the window) so the
-# evaluation bar gets a gutter on the left. Mutable at runtime on purpose —
+# Left edge of the board. 0 during play; the review screen sets it to
+# EVAL_BAR_WIDTH for the eval-bar gutter. Mutated at runtime on purpose —
 # board_to_screen()/screen_to_board() read it every call.
 BOARD_LEFT = 0
 EVAL_BAR_WIDTH = 36
@@ -39,15 +35,13 @@ ANIMATION_FPS = 60
 AI_MAX_DEPTH = 4       # Maximum iterative-deepening depth for the move finder
 AI_TIME_LIMIT = 5.0    # Soft time limit (seconds) per AI move
 
-# Game-review (analysis) settings: every position of the game gets its own
-# search, so these are much shallower than the live-play limits — a 40-move
-# game already means ~80 searches
+# Game review searches every position, so it runs far shallower than live
+# play: a 40-move game is already ~80 searches.
 REVIEW_MAX_DEPTH = 3
 REVIEW_TIME_LIMIT = 0.4
 
-# Time controls offered on the pre-game menu, keyed by display name to
-# (initial_seconds, increment_seconds). `None` initial seconds means the
-# clocks are disabled entirely (the classic, untimed experience).
+# Menu time controls: name -> (initial_seconds, increment_seconds).
+# `None` initial seconds disables the clocks entirely.
 GAME_MODES: dict[str, tuple[int | None, int]] = {
     'Bullet': (60, 0),
     'Blitz': (5 * 60, 0),
@@ -56,15 +50,12 @@ GAME_MODES: dict[str, tuple[int | None, int]] = {
     'No Clock': (None, 0),
 }
 
-# When True, the AI tries to host the search in a separate UCI engine
-# process running under PyPy, whose JIT makes the pure-Python search ~2x
-# faster (see uci_client.py). Needs PyPy on PATH or installed through uv
-# (`uv python install pypy3.11`); silently falls back to the in-process
-# search when unavailable, so the game works either way.
+# Host the search in a PyPy UCI subprocess, whose JIT is ~2x faster (see
+# uci_client.py). Needs PyPy on PATH or via uv; falls back silently to the
+# in-process search when unavailable.
 AI_USE_UCI_ENGINE = True
 
-# Piece image set: subdirectory of pieces/ the piece graphics load from.
-# Changed at runtime by the main menu's piece-set selector.
+# Subdirectory of pieces/ to load graphics from; cycled by the main menu.
 PIECE_SET = 'standard'
 
 # Global caches
@@ -73,8 +64,8 @@ SMALL_IMAGES: dict[str, pg.Surface] = {}  # Downscaled piece images for the capt
 CAPTURED_ICON_SIZE = 16
 COORD_SURFACES: dict[str, dict[str, pg.Surface]] = {'white': {}, 'grey': {}}  # Storing pre-rendered coordinate surfaces
 
-# Move-quality badge images (evaluate_icons/), pre-scaled to two sizes:
-# small for the move-log rows, large for the badge on the moved piece
+# Move-quality badges (evaluate_icons/), pre-scaled: small for move-log
+# rows, large for the badge drawn on the moved piece.
 EVAL_ICONS_LOG: dict[str, pg.Surface] = {}
 EVAL_ICONS_BOARD: dict[str, pg.Surface] = {}
 EVAL_ICON_LOG_SIZE = 16

@@ -1,11 +1,10 @@
 """
-Test suite for the UCI adapter's search-limit handling (uci.py).
+The UCI adapter's search-limit handling.
 
-Lichess sends clock fields (`wtime`/`btime`/
-`winc`/`binc`) on every `go`, and the adapter must turn them into a sensible
-per-move time budget instead of falling back to fixed defaults. These tests
-exercise the pure budgeting/parsing functions directly — no search needed —
-plus one end-to-end `handle_go` call per interesting path.
+Lichess sends clock fields on every `go`, and the adapter must turn them into
+a per-move budget rather than falling back to fixed defaults. These exercise
+the pure budgeting and parsing functions directly, plus one end-to-end
+`handle_go` per interesting path.
 """
 from engine import uci
 from engine.board import GameState, Move
@@ -30,10 +29,11 @@ def test_budget_divides_clock_by_the_moves_still_expected():
 
 
 def test_budget_grows_as_the_game_goes_on():
-    """The point of the moves-to-go estimate: with the same clock, a move
-    deeper into the game gets a bigger share, because fewer moves remain to
-    spread it over. A constant divisor does the opposite: it shrinks every
-    move and leaves a third of the clock unspent at the end."""
+    """
+    With the same clock, a later move gets a bigger share, since fewer moves
+    remain to spread it over. A constant divisor shrinks every move instead,
+    and leaves a third of the clock unspent.
+    """
     early = uci.clock_move_budget(180_000, 0, moves_played=5)
     late = uci.clock_move_budget(180_000, 0, moves_played=30)
     assert late > early
@@ -50,14 +50,12 @@ def test_budget_hoards_when_the_clock_runs_low():
 
 def test_hoarding_tier_scales_with_the_time_control():
     """
-    The emergency tiers must engage at the same point in the *game* whatever
-    the clock, which is the whole reason they are fractions.
+    The emergency tiers engage at the same point in the *game* whatever the
+    clock, which is why they are fractions.
 
-    As absolute seconds they engaged at a fixed wall-clock moment but a moving
-    moment in the game -- around move 60 of a 5+0 game, around move 39 of a
-    90-second one. A match at any clock but the deployed one therefore
-    exercised different code than the one that ships, and two overnight
-    self-play gates were lost to exactly that.
+    As absolute seconds they sat at a fixed wall-clock moment but a moving
+    moment in the game — move 60 of a 5+0 game, move 39 of a 90-second one —
+    so a scaled test clock exercised different code than the one that ships.
     """
     # A tenth of the way into the low tier, on two clocks 20x apart.
     for initial in (300.0, 15.0):
@@ -82,9 +80,10 @@ def test_budget_clamps_high_on_long_clocks():
 # --- parse_go_limits: which numbers win ------------------------------------
 
 def test_explicit_depth_and_movetime_win():
-    """`go depth 3 movetime 2000` must be honored exactly as before — an
-    explicit budget is a promise, so the hard limit equals it (no panic
-    extension)."""
+    """
+    `go depth 3 movetime 2000` is honoured exactly: an explicit budget is a
+    promise, so the hard limit equals it and no extension can happen.
+    """
     assert uci.parse_go_limits(['depth', '3', 'movetime', '2000'], True) == (3, 2.0, 2.0)
 
 
@@ -95,10 +94,11 @@ def test_no_arguments_fall_back_to_defaults():
 
 
 def test_clock_fields_drive_budget_for_white():
-    """With only clock fields, White's clock sets the budget and the depth
-    cap is lifted so the timer — not the depth — ends the search. The hard
-    limit funds the panic extension: PANIC_HARD_FACTOR times the budget,
-    but never more than 1/PANIC_CLOCK_DIVISOR of the remaining clock."""
+    """
+    With only clock fields, White's clock sets the budget and the depth cap
+    lifts, so the timer ends the search. The hard limit funds the panic
+    extension, capped by a fraction of what is left.
+    """
     tokens = ['wtime', '180000', 'btime', '5000', 'winc', '0', 'binc', '0']
     depth, movetime, hard = uci.parse_go_limits(tokens, True)
     expected = uci.clock_move_budget(180_000, 0)
@@ -109,10 +109,11 @@ def test_clock_fields_drive_budget_for_white():
 
 
 def test_clock_fields_use_black_clock_when_black_moves():
-    """The same tokens must budget from btime/binc for Black: 1s left with
-    no increment hits the MIN_MOVE_TIME floor, not White's 6 seconds — and
-    the panic ceiling shrinks with the clock (1/PANIC_CLOCK_DIVISOR of the
-    1s left) but never below the budget itself."""
+    """
+    The same tokens budget from btime/binc for Black: one second left hits the
+    MIN_MOVE_TIME floor, not White's six, and the panic ceiling shrinks with
+    the clock without falling below the budget.
+    """
     tokens = ['wtime', '180000', 'btime', '1000', 'winc', '0', 'binc', '0']
     depth, movetime, hard = uci.parse_go_limits(tokens, False)
     assert depth == uci.CLOCK_MAX_DEPTH
@@ -121,21 +122,23 @@ def test_clock_fields_use_black_clock_when_black_moves():
 
 
 def test_movetime_beats_clock_fields():
-    """An explicit movetime overrides any clock arithmetic, including the
-    panic ceiling (hard == movetime: no extension on promised budgets).
+    """
+    An explicit movetime overrides the clock arithmetic, panic ceiling
+    included.
 
-    The depth is left unlimited so the promised budget is what actually stops
-    the search. Reading DEFAULT_DEPTH here instead would mean `go movetime
-    4000` stopped at depth 5 after ~450ms of its 4 seconds."""
+    The depth stays unlimited so the promised budget is what stops the search:
+    with DEFAULT_DEPTH, `go movetime 4000` would stop after ~450ms of its 4s.
+    """
     tokens = ['movetime', '1500', 'wtime', '600000', 'winc', '5000']
     assert uci.parse_go_limits(tokens, True) == (uci.CLOCK_MAX_DEPTH, 1.5, 1.5)
 
 
 def test_explicit_depth_kept_alongside_clock():
-    """`go depth 2 wtime ...` searches to depth 2 within the clock budget
-    (some GUIs combine both; the smaller constraint should win naturally).
-    The clock path still funds a panic ceiling, well under the 180s/8 clock
-    cap."""
+    """
+    `go depth 2 wtime ...` searches to depth 2 within the clock budget — some
+    GUIs send both, and the smaller constraint wins on its own. The clock path
+    still funds a panic ceiling.
+    """
     tokens = ['depth', '2', 'wtime', '180000', 'btime', '180000']
     expected = uci.clock_move_budget(180_000, 0)
     assert uci.parse_go_limits(tokens, True) == (

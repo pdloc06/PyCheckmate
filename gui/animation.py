@@ -1,9 +1,4 @@
-"""
-Handles sliding piece animations.
-
-This module provides visual feedback by animating chess pieces
-moving smoothly from their start squares to their end squares.
-"""
+"""Sliding piece animations: a piece glides from its start square to its end."""
 import pygame as pg
 import config
 from engine.board import EMPTY, INT_TO_CODE, Move
@@ -20,30 +15,23 @@ def animate_move(
     move_unmake: bool = False
 ) -> None:
     """
-    Animate a move sliding across the board.
+    Slide a move across the board.
 
     Parameters
     ----------
     move : Move
-        The move entity encapsulating coordinate changes.
+        The move to animate.
     screen : pygame.Surface
-        The main display surface.
-    board : list of list of str
-        The 2D board array configuration.
+    board : list of list of int
+        The board to redraw under the sliding piece.
     clock : pygame.time.Clock
-        The clock object utilized for framerate regulation.
+        Regulates the framerate.
     board_flipped : bool
-        Flag indicating if the board is rendering from black's perspective.
     coord_font : pygame.font.Font
-        The font for rendering coordinate text beneath the animation.
     move_unmake : bool, optional
-        Flag signifying if the animation is reversing a previous move. Default is False.
-
-    Returns
-    -------
-    None
+        Run the animation backwards, for an undo.
     """
-    # Reverse logic if the move is being undone
+    # An undo runs the same slide backwards
     if move_unmake:
         anim_start_row, anim_start_col = move.end_row, move.end_col
         anim_end_row, anim_end_col = move.start_row, move.start_col
@@ -53,7 +41,7 @@ def animate_move(
         anim_end_row, anim_end_col = move.end_row, move.end_col
         erase_row, erase_col = move.end_row, move.end_col
 
-    # Calculate actual pixel positions on screen (flip and bar offset included)
+    # Pixel positions, flip and bar offset included
     start_x, start_y = graphics.board_to_screen(anim_start_row, anim_start_col, board_flipped)
     end_x, end_y = graphics.board_to_screen(anim_end_row, anim_end_col, board_flipped)
 
@@ -63,10 +51,9 @@ def animate_move(
     frames_per_square = 5
     frame_count = (row_distance + col_distance) * frames_per_square
 
-    if frame_count == 0: return  # Prevent error
+    if frame_count == 0: return  # nothing to animate
 
-    # The square being vacated never changes during the slide, so its
-    # position and color are computed once, outside the frame loop
+    # The vacated square never moves, so compute it once
     erase_x, erase_y = graphics.board_to_screen(erase_row, erase_col, board_flipped)
     erase_square = pg.Rect(erase_x, erase_y, config.SQ_SIZE, config.SQ_SIZE)
     erase_color = config.board_colors[(erase_row + erase_col) % 2]
@@ -75,15 +62,15 @@ def animate_move(
         x = start_x + (end_x - start_x) * frame / frame_count
         y = start_y + (end_y - start_y) * frame / frame_count
 
-        # Redraw the underlying board and pieces
+        # Redraw the board beneath
         graphics.draw_board(screen, coord_font, board_flipped)
         graphics.draw_pieces(screen, board, board_flipped)
 
-        # Clear the square the piece is currently leaving
+        # Clear the square being left
         pg.draw.rect(screen, erase_color, erase_square)
 
-        # Redraw captured piece if necessary to keep it visible until overwritten
-        # (config.IMAGES is keyed by the two-char code, so convert the int here)
+        # Keep the captured piece visible until it is overwritten.
+        # config.IMAGES is keyed by the two-char code, hence the conversion.
         if not move_unmake and move.piece_captured != EMPTY:
             captured_image = config.IMAGES[INT_TO_CODE[move.piece_captured]]
             if move.is_enpassant_move:
@@ -93,7 +80,7 @@ def animate_move(
             else:
                 screen.blit(captured_image, erase_square)
 
-        # Draw the moving piece at its current interpolated position
+        # The moving piece, at its interpolated position
         moved_image = config.IMAGES[INT_TO_CODE[move.piece_moved]]
         screen.blit(moved_image, pg.Rect(x, y, config.SQ_SIZE, config.SQ_SIZE))
 

@@ -1,6 +1,6 @@
 """
-Test suite covering internal engine mechanics: Piece tracking synchronization,
-Ambiguous Notation (PGN) resolution, and AI performance flags.
+Internal mechanics: piece-set synchronization, SAN disambiguation, and the
+AI move-generation flags.
 """
 from engine.board import GameState, Move, EMPTY, WN, WQ, BK, BP
 from engine.movegen import generate_legal
@@ -23,26 +23,8 @@ def get_actual_pieces(gs: GameState) -> tuple[set[tuple[int, int]], set[tuple[in
 
 def find_move(valid_moves: list, sr: int, sc: int, er: int, ec: int):
     """
-    Helper to locate a specific move within the valid moves list.
-    Supports both standard Move objects and lightweight AI tuples.
-
-    Parameters
-    ----------
-    valid_moves : list
-        The list of valid moves (can be Move objects or tuples).
-    sr : int
-        Start row of the move to find.
-    sc : int
-        Start col of the move to find.
-    er : int
-        End row of the move to find.
-    ec : int
-        End col of the move to find.
-
-    Returns
-    -------
-    Move or tuple or None
-        The found move, or None if the move is not in the list.
+    Find the move from (sr, sc) to (er, ec) in a list of Moves or AI tuples,
+    or None if it is not there.
     """
     for move in valid_moves:
         # Check if the move is a lightweight AI tuple
@@ -59,7 +41,7 @@ def find_move(valid_moves: list, sr: int, sc: int, er: int, ec: int):
 
 # --- Internal Tracking Tests ---
 def test_piece_tracking_sync_normal(gs):
-    """Verify tracking sets update accurately on standard moves and undos."""
+    """Tracking sets update accurately on standard moves and undos."""
     gs.make_move(Move((6, 4), (4, 4), gs.board))
     aw, ab = get_actual_pieces(gs)
     assert gs.white_pieces == aw and gs.black_pieces == ab
@@ -70,7 +52,7 @@ def test_piece_tracking_sync_normal(gs):
 
 
 def test_piece_tracking_sync_en_passant(gs):
-    """Verify tracking sets synchronize properly during En Passant scenarios."""
+    """Tracking sets synchronize properly during En Passant scenarios."""
     gs.make_move(Move((6, 4), (4, 4), gs.board))
     gs.make_move(Move((1, 0), (2, 0), gs.board))
     gs.make_move(Move((4, 4), (3, 4), gs.board))
@@ -88,7 +70,7 @@ def test_piece_tracking_sync_en_passant(gs):
 
 
 def test_piece_tracking_sync_castling(gs):
-    """Verify tracking sets synchronize properly during Castling."""
+    """Tracking sets synchronize properly during Castling."""
     gs.board[7][5] = EMPTY
     gs.board[7][6] = EMPTY
     gs.white_pieces.discard((7, 5))

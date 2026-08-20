@@ -1,28 +1,24 @@
 """
-Measure the engine's actual playing strength against a calibrated opponent.
+Measure absolute playing strength against a calibrated opponent.
 
-Without an absolute measurement, every conclusion about strength is guesswork.
-An early run of 43 Lichess games illustrates the failure: they were played
-*casual*, so the bot's rating never moved off the provisional 3000, which told
-Lichess matchmaking to pair it with the strongest bots on the site, and it
-lost 42 of 43. That number says nothing about the engine. An 1800 engine and a
-2400 engine both lose ~100% against 2900 opposition, so the score cannot
-distinguish them, and no downstream analysis can recover a signal the sample
-never contained.
+Without an absolute number every claim about strength is guesswork. An early
+run of 43 casual Lichess games shows the failure mode: the rating never left
+the provisional 3000, matchmaking paired the bot with ~2900 opposition, and it
+lost 42 of 43 — a result an 1800 engine and a 2400 engine would both produce,
+so the sample could not tell them apart.
 
-Stockfish solves this. With ``UCI_LimitStrength`` it plays at a *requested*
-Elo (roughly 1320-3190), which turns it into a ruler rather than an
-executioner. Bracketing the level where this engine scores 50% gives a real
-number with a real error bar, in an hour on one machine — no Lichess account,
-no rating volatility, no waiting a day for 43 games.
+With ``UCI_LimitStrength``, Stockfish plays at a *requested* Elo (about
+1320-3190), which makes it a ruler rather than an executioner. Bracketing the
+level where this engine scores 50% gives a real number with a real error bar,
+in an hour on one machine.
 
     PYTHONPATH=. uv run --no-project python -m engine.tools.calibrate
     ... -m engine.tools.calibrate --levels 1400,1800 --games 10
 
-Read the output as a bracket, not a rating: with `--games 20` per level the
-95% band is roughly +-160 Elo, which is enough to tell 1500 from 2000 and
-nowhere near enough to tell 1800 from 1900. That is the right resolution for
-the question it answers, which is what league the engine is in.
+Read the output as a bracket, not a rating: at 20 games per level the 95% band
+is about +-160 Elo — enough to tell 1500 from 2000, nowhere near enough to
+tell 1800 from 1900. That is the right resolution for the question it answers,
+which is what league the engine is in.
 """
 import argparse
 import math
@@ -33,34 +29,23 @@ from engine.tools.sf_review import find_stockfish
 from engine.uci_client import UciEngineClient, resolve_engine_command
 import random
 
-# Stockfish's UCI_Elo floor. Requesting less is silently clamped, so a level
-# below this measures the same opponent as this one.
+# Stockfish's UCI_Elo floor; below this the request is silently clamped
 SF_MIN_ELO = 1320
 
-# Coarse ladder: wide enough to bracket a first-generation engine anywhere
-# from "hangs pieces" to "clearly club strength" without wasting games at
-# levels the first result already rules out.
+# Coarse enough to bracket anything from "hangs pieces" to club strength
+# without spending games on levels the first result already rules out
 DEFAULT_LEVELS = (1320, 1600, 2000, 2400)
 DEFAULT_GAMES = 20
-MOVETIME = 0.5      # per move, both sides — long enough for a real search
+MOVETIME = 0.5      # per move, both sides
 OPENING_PLIES = 8
 OPENING_SEED = 20260719
 
 
 def elo_delta(score: float) -> float:
     """
-    Convert a match score into an Elo difference.
+    Match score -> Elo difference, by the logistic model.
 
-    Parameters
-    ----------
-    score : float
-        Points scored divided by games played.
-
-    Returns
-    -------
-    float
-        Elo difference implied by the logistic model, clamped away from the
-        infinities at 0 and 1.
+    Clamped away from the infinities at 0 and 1.
     """
     clamped = min(max(score, 1e-3), 1 - 1e-3)
     return -400.0 * math.log10(1.0 / clamped - 1.0)
@@ -68,18 +53,7 @@ def elo_delta(score: float) -> float:
 
 def spawn_stockfish(elo: int) -> UciEngineClient:
     """
-    Start Stockfish pinned to a requested strength.
-
-    Parameters
-    ----------
-    elo : int
-        Target Elo for ``UCI_Elo``. Values below `SF_MIN_ELO` are clamped by
-        Stockfish itself.
-
-    Returns
-    -------
-    UciEngineClient
-        A ready client playing at approximately `elo`.
+    Start Stockfish pinned to `elo`; Stockfish clamps below `SF_MIN_ELO`.
     """
     engine = UciEngineClient([find_stockfish()])
     engine.set_option('Threads', 1)
@@ -91,25 +65,24 @@ def spawn_stockfish(elo: int) -> UciEngineClient:
 
 def play_level(elo: int, games: int, movetime: float) -> tuple[float, int]:
     """
-    Play a match against Stockfish at one strength level.
+    Play a match against Stockfish at one level.
 
-    Colours alternate and each opening line is played twice with the colours
-    swapped, so any advantage baked into a random line is handed to each side
-    exactly once and cancels instead of becoming noise.
+    Each opening line is played twice with the colours swapped, so whatever
+    advantage a random line carries is handed to each side once and cancels
+    instead of becoming noise.
 
     Parameters
     ----------
     elo : int
         Requested Stockfish strength.
     games : int
-        Number of games to play.
     movetime : float
-        Per-move budget in seconds, for both sides.
+        Per-move budget, both sides.
 
     Returns
     -------
     tuple of (float, int)
-        Points scored by this engine, and games actually completed.
+        Points scored by this engine, and games completed.
     """
     command = resolve_engine_command() or [sys.executable, '-m', 'engine.uci']
     ours = UciEngineClient(command)
@@ -131,7 +104,7 @@ def play_level(elo: int, games: int, movetime: float) -> tuple[float, int]:
                 continue
             played += 1
             if result in ('checkmate', 'flagged'):
-                # The loser is the side to move after `plies` half-moves.
+                # The loser is the side to move after `plies` half-moves
                 white_won = plies % 2 == 1
                 we_won = white_won == we_are_white
                 points += 1.0 if we_won else 0.0
@@ -149,13 +122,7 @@ def play_level(elo: int, games: int, movetime: float) -> tuple[float, int]:
 
 
 def main() -> None:
-    """
-    Run the calibration ladder and report an estimated rating per level.
-
-    Returns
-    -------
-    None
-    """
+    """Run the ladder and report an estimated rating per level."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--levels', default=','.join(str(e) for e in DEFAULT_LEVELS),
                         help='comma-separated Stockfish UCI_Elo levels')

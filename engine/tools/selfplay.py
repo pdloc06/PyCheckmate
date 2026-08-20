@@ -1,28 +1,22 @@
 """
 Self-play smoke test: two engine processes play full games against each other.
 
-This is the integration counterpart to the perft node-count tests. Perft proves
-move *generation* is correct in isolation; this proves whole *games* hold
-together — the UCI protocol round-trip, iterative-deepening search, make/unmake,
-promotion/castle/en-passant handling, and game-end + draw detection all working
-in concert, over hundreds of moves, exactly the way lichess-bot drives the
-engine online.
+The integration counterpart to perft. Perft proves move *generation* correct in
+isolation; this proves whole *games* hold together — the UCI round-trip, the
+search, make/unmake, the special moves, and draw detection, all at once, over
+hundreds of moves, exactly as lichess-bot drives the engine online.
 
-It reuses `engine.uci_client` to spawn real `engine.uci` subprocesses (the same
-code path the Lichess bridge uses), so anything that breaks here breaks online
-too. The driver itself is the referee: it holds the authoritative `GameState`,
-asks the side-to-move engine for a move, and fails loudly on any illegal move
-or engine crash. Games vary between runs because the search shuffles
-equal-scoring root moves (`_root_rng` in `engine/search.py`), so no opening book is
-needed to avoid replaying one game 20 times.
+It spawns real `engine.uci` subprocesses, so anything that breaks here breaks
+online. The driver is the referee: it holds the authoritative `GameState`, asks
+the side to move for its move, and fails loudly on an illegal one or a crash.
+Games vary between runs because the search shuffles equal-scoring root moves,
+so no opening book is needed to avoid replaying one game 20 times.
 
-Run it (CPython host spawning PyPy engines, when PyPy is available):
+    uv run --no-project python -m engine.tools.selfplay        # 20 games
+    uv run --no-project python -m engine.tools.selfplay 5
 
-    uv run --no-project python -m engine.tools.selfplay        # 20 games (default)
-    uv run --no-project python -m engine.tools.selfplay 5      # 5 games
-
-Exits non-zero if any game ends in an illegal move or a crash, so it doubles as
-a pre-deploy assertion.
+Exits non-zero on any illegal move or crash, so it doubles as a pre-deploy
+assertion.
 """
 import random
 import sys
@@ -38,59 +32,43 @@ from engine.uci_client import (
 from engine.movegen import generate_legal
 
 
-# How many games a full run plays, and the per-move search budget. MAX_PLIES
-# bounds a single game: draw detection already ends games (50-move / threefold
-# fold into an empty move list), but the cap guarantees termination even if
-# both engines shuffle forever.
+# MAX_PLIES bounds one game. Draw detection already ends games, but the cap
+# guarantees termination even if both engines shuffle forever.
 #
-# DEPTH is set above what the budget can reach, so the clock is the only
-# binding constraint. A tighter cap looks like a harmless safety net on the
-# assumption that the clock always ends the search first, and is not: at a
-# 0.2s budget, depth 6 completes naturally in 4 of 7 realistic positions —
-# every endgame and most late middlegames — leaving the engine idle on the
-# rest of its time. That silently caps what a comparison harness can measure,
-# because a faster engine in a cap-bound position has nowhere to spend the
-# speed, so speed-oriented changes read as 0 Elo however much they help. The
-# cap still guarantees termination on a forced line.
+# DEPTH sits above what the budget can reach, so the clock is the only binding
+# constraint. A tighter cap looks like a harmless safety net and is not: at
+# 0.2s, depth 6 completes naturally in most endgames, leaving the engine idle
+# on the rest of its time. A faster engine then has nowhere to spend the
+# speed, so speed work reads as 0 Elo however much it helps.
 DEFAULT_GAMES = 20
 MOVETIME = 0.1   # seconds per move
 DEPTH = 12       # ply cap set above the budget's reach; the clock binds
 MAX_PLIES = 300
-BOOK_ATTEMPTS = 100  # redraws allowed before a random opening line is given up on
+BOOK_ATTEMPTS = 100  # redraws before giving up on a random opening
 
 
 def random_opening(plies: int, rng: random.Random) -> list[str]:
     """
-    Build a random legal opening line, as UCI move strings.
+    A random legal opening line, as UCI move strings.
 
-    Used to give a *pair* of games a shared starting position (see
-    `engine.tools.sprt`). The line does not need to be balanced or sensible —
-    because the pair plays it from both sides, any advantage baked into it
-    is handed to each engine exactly once and cancels out. What it must be
-    is *legal* and *unfinished*, so both games start from a real position
-    with moves still available.
+    Gives a *pair* of games a shared starting position. The line need not be
+    balanced or sensible — the pair plays it from both sides, so any advantage
+    is handed to each engine once and cancels. It must be legal and
+    *unfinished*, so both games start from a position with moves left.
 
     Parameters
     ----------
     plies : int
-        How many half-moves to play out.
+        Half-moves to play out.
     rng : random.Random
-        Seeded generator, so a match's openings are reproducible.
-
-    Returns
-    -------
-    list of str
-        `plies` UCI move strings, ending in a position that still has legal
-        moves.
+        Seeded, so a match's openings are reproducible.
 
     Notes
     -----
-    Random play really does stumble into finished games — 8 random plies can
-    produce Fool's Mate (``1.b4 e6 2.f3 h5 3.g4 Qh4#``). A book line that ends
-    the game hands both halves of the pair a result neither engine played, so
-    such lines are discarded and redrawn rather than truncated. Truncating
-    would be worse than it looks: it leaves the position one move short of a
-    mate that both engines would simply play.
+    Random play really does stumble into finished games: 8 plies can produce
+    Fool's Mate. Such a line hands both halves of the pair a result neither
+    engine played, so it is redrawn rather than truncated — truncating leaves
+    the position one move short of a mate both engines would simply play.
     """
     for _ in range(BOOK_ATTEMPTS):
         gs = GameState()
@@ -98,7 +76,7 @@ def random_opening(plies: int, rng: random.Random) -> list[str]:
         for _ in range(plies):
             moves = generate_legal(gs)
             if not moves:
-                break            # dead line; fall through to redraw
+                break            # dead line: redraw
             move = rng.choice(moves)
             line.append(move.get_uci_notation())
             gs.make_move(move, annotate=False)
@@ -113,62 +91,54 @@ def play_game(white: UciEngineClient, black: UciEngineClient,
               clock: tuple[float, float] | None = None,
               opening: list[str] | None = None) -> tuple[str, int, str | None]:
     """
-    Play one full game between two engine clients and referee every move.
+    Play one game between two engine clients, refereeing every move.
 
-    The driver keeps the only authoritative `GameState`. Each ply it asks the
-    side-to-move engine for its move (sending the full move list so the engine
-    replays the game and keeps its own repetition history), then checks that
-    move against the legal move list before applying it.
+    The driver holds the only authoritative `GameState`. Each ply it asks the
+    side to move for its move — sending the full move list, so the engine
+    replays the game and keeps its repetition history — then checks it against
+    the legal moves before applying it.
 
     Parameters
     ----------
     white, black : UciEngineClient
-        The two engine subprocesses. `new_game()` is called on both here so
-        each starts the game with a cleared transposition table.
+        The two subprocesses. Both get `new_game()` here, so each starts with
+        a cleared transposition table.
     depth : int
-        Ply cap passed to each search; the clock normally stops it first.
+        Ply cap; the clock normally stops the search first.
     movetime : float
-        Per-move search budget in seconds. Ignored when `clock` is given.
+        Per-move budget. Ignored when `clock` is given.
     clock : tuple of (float, float), optional
-        `(base_seconds, increment_seconds)` for a *simulated game clock*.
-        The referee then budgets each move with `clock_move_budget` (the
-        same formula the UCI adapter uses online), charges the engine the
-        wall time it actually spent, credits the increment after the move,
-        and rules the game `'flagged'` the moment a side's clock runs out.
-        This is what makes time management measurable: an engine that banks
-        unused budget gets deeper searches later in the same game, and an
-        engine that overspends loses on time — exactly like on Lichess.
+        `(base, increment)` for a *simulated game clock*. The referee then
+        budgets each move with `clock_move_budget`, the same formula used
+        online, charges the wall time actually spent, credits the increment,
+        and rules `'flagged'` the moment a side runs out. That is what makes
+        time management measurable: banking budget buys depth later, and
+        overspending loses on time, exactly as on Lichess.
     opening : list of str, optional
-        UCI moves to replay before either engine searches, so that two games
-        can share a starting position with the colours swapped. Book moves
-        cost no clock time, as on Lichess. They *do* count toward the played
-        move total, which is what the time budget uses to age its estimate of
-        the moves remaining.
+        Moves to replay before either engine searches, so two games can share
+        a start with the colours swapped. Book moves cost no clock time, as on
+        Lichess, but do count toward the played total that ages the budget.
 
     Returns
     -------
     tuple of (str, int, str or None)
-        `(result, plies, failure)`. `result` is one of ``'checkmate'``,
-        ``'draw/stalemate'``, ``'move-cap'``, ``'bad-opening'``, or (clock
-        mode) ``'flagged'``.
-        For both ``'checkmate'`` and ``'flagged'`` the losing side is the
-        side to move after `plies` half-moves — even plies means White.
-        `failure` is None on a clean game, or a human-readable string
-        describing the illegal move or crash that aborted it (in which case
-        `result` is that failure's category).
+        `(result, plies, failure)`. `result` is 'checkmate', 'draw/stalemate',
+        'move-cap', 'bad-opening', or 'flagged'. For 'checkmate' and
+        'flagged' the loser is the side to move after `plies` half-moves.
+        `failure` is None on a clean game, else a description of the illegal
+        move or crash that aborted it, with `result` naming its category.
     """
     white.new_game()
     black.new_game()
 
     gs = GameState()
     played: list[str] = []
-    # Simulated clocks, only meaningful in clock mode
+    # Simulated clocks, meaningful only in clock mode
     remaining = [clock[0], clock[0]] if clock else [0.0, 0.0]
 
-    # Replay the shared opening, if this game is half of a colour-reversed
-    # pair. These plies are pushed through the same referee path as searched
-    # moves, so an illegal book line fails here rather than silently
-    # desynchronising the engines from the driver's board.
+    # Replay the shared opening, if this game is half a colour-reversed pair.
+    # It goes through the same referee path as a searched move, so an illegal
+    # book line fails here rather than desynchronising the boards.
     for uci_move in opening or ():
         book_legal = {m.get_uci_notation(): m for m in generate_legal(gs)}
         if uci_move not in book_legal:
@@ -189,8 +159,7 @@ def play_game(white: UciEngineClient, black: UciEngineClient,
         mover = 0 if gs.white_to_move else 1
 
         if clock:
-            # Half the plies played are this side's, which is what the budget
-            # needs to age its estimate of the moves still to come.
+            # Half the plies are this side's, which ages the budget
             budget = clock_move_budget(int(remaining[mover] * 1000),
                                        int(clock[1] * 1000),
                                        len(played) // 2)
@@ -204,9 +173,9 @@ def play_game(white: UciEngineClient, black: UciEngineClient,
             return ('crash', len(played), f'{side} engine crashed after {played}: {exc}')
 
         if clock:
-            # Charge real wall time, credit the increment — and flag before
-            # the move is recorded, so the loser is the side to move at
-            # `plies`, same parity rule as checkmate.
+            # Charge real wall time, credit the increment, and flag *before*
+            # recording the move, so the loser is the side to move at `plies`
+            # — the same parity rule as checkmate.
             remaining[mover] -= time.monotonic() - started
             if remaining[mover] <= 0:
                 return ('flagged', len(played), None)
@@ -222,17 +191,11 @@ def play_game(white: UciEngineClient, black: UciEngineClient,
 
 
 def main() -> None:
-    """
-    Run the self-play smoke test and exit non-zero on any illegal move or crash.
-
-    Returns
-    -------
-    None
-    """
+    """Play the games; exit non-zero on any illegal move or crash."""
     games = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_GAMES
 
-    # Spawn two real UCI subprocesses (PyPy when available, else this Python),
-    # reused across all games so PyPy's JIT stays warm.
+    # Two real subprocesses, PyPy when available, reused across all games so
+    # the JIT stays warm
     command = resolve_engine_command() or [sys.executable, '-m', 'engine.uci']
     print(f'Engine command: {" ".join(command)}')
     print(f'Playing {games} games at {MOVETIME}s/move (depth cap {DEPTH})\n')
@@ -248,8 +211,8 @@ def main() -> None:
             print(f'game {i:>3}: {result:<14} {plies:>3} plies  [{status}]')
             if failure is not None:
                 failures.append(f'game {i}: {failure}')
-                # A crash leaves the pipes in an unknown state; stop rather than
-                # cascade misleading failures through the remaining games.
+                # A crash leaves the pipes in an unknown state, so stop
+                # rather than cascade misleading failures
                 if result == 'crash':
                     break
     finally:
