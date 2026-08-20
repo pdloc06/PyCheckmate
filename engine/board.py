@@ -21,6 +21,7 @@ is what makes transposition tables and repetition detection O(1) per move.
 """
 import random
 from dataclasses import dataclass
+from typing import ClassVar
 
 # Shared movement geometry
 ORTHOGONAL_DIRECTIONS: tuple[tuple[int, int], ...] = ((-1, 0), (1, 0), (0, -1), (0, 1))
@@ -57,7 +58,7 @@ _ATTACK_RAYS: tuple[tuple[tuple[tuple[tuple[int, int], ...], ...], ...], ...] = 
 # caller-supplied *subset* of directions and matches them against pin rays, so
 # it indexes by direction rather than by `ALL_DIRECTIONS` position.
 _SLIDE_RAYS: tuple[tuple[dict[tuple[int, int], tuple[tuple[int, int], ...]], ...], ...] = tuple(
-    tuple(dict(zip(ALL_DIRECTIONS, _ATTACK_RAYS[r][c])) for c in range(8))
+    tuple(dict(zip(ALL_DIRECTIONS, _ATTACK_RAYS[r][c], strict=True)) for c in range(8))
     for r in range(8)
 )
 # `_KNIGHT_ATTACKS[row][col]`: on-board knight hops, in `KNIGHT_DELTAS` order.
@@ -119,7 +120,7 @@ class CastleRights:
     black_queen_side: bool
 
 
-class Move:
+class Move:  # noqa: PLW1641 - compared but never hashed; __eq__ alone is right
     """
     A single move: source and destination squares, its type, and conversion
     to SAN and UCI notation.
@@ -129,11 +130,15 @@ class Move:
     CASTLE = 'castle'
     PROMOTION = 'promotion'
 
-    # Translation dictionaries for chess notation
-    ROWS_TO_RANKS = {0: '8', 1: '7', 2: '6', 3: '5', 4: '4', 5: '3', 6: '2', 7: '1'}
-    COLS_TO_FILES = {0: 'a', 1: 'b', 2: 'c', 3: 'd', 4: 'e', 5: 'f', 6: 'g', 7: 'h'}
-    RANKS_TO_ROWS = {rank: row for row, rank in ROWS_TO_RANKS.items()}
-    FILES_TO_COLS = {file: col for col, file in COLS_TO_FILES.items()}
+    # Translation tables for chess notation, shared by every Move
+    ROWS_TO_RANKS: ClassVar[dict[int, str]] = {
+        0: '8', 1: '7', 2: '6', 3: '5', 4: '4', 5: '3', 6: '2', 7: '1'}
+    COLS_TO_FILES: ClassVar[dict[int, str]] = {
+        0: 'a', 1: 'b', 2: 'c', 3: 'd', 4: 'e', 5: 'f', 6: 'g', 7: 'h'}
+    RANKS_TO_ROWS: ClassVar[dict[str, int]] = {
+        rank: row for row, rank in ROWS_TO_RANKS.items()}
+    FILES_TO_COLS: ClassVar[dict[str, int]] = {
+        file: col for col, file in COLS_TO_FILES.items()}
 
     def __init__(
         self,
@@ -551,10 +556,14 @@ class GameState:
             rank_strings.append(rank)
 
         castling = ''
-        if self.white_castle_king_side: castling += 'K'
-        if self.white_castle_queen_side: castling += 'Q'
-        if self.black_castle_king_side: castling += 'k'
-        if self.black_castle_queen_side: castling += 'q'
+        if self.white_castle_king_side:
+            castling += 'K'
+        if self.white_castle_queen_side:
+            castling += 'Q'
+        if self.black_castle_king_side:
+            castling += 'k'
+        if self.black_castle_queen_side:
+            castling += 'q'
         castling = castling or '-'
 
         if self.enpassant_possible is not None:
@@ -702,12 +711,13 @@ class GameState:
 
         # Put a castled rook back
         if last_move.move_type == Move.CASTLE:
+            rank = self.board[last_move.end_row]
             if last_move.end_col - last_move.start_col == 2:  # King side
-                self.board[last_move.end_row][last_move.end_col + 1] = self.board[last_move.end_row][last_move.end_col - 1]
-                self.board[last_move.end_row][last_move.end_col - 1] = EMPTY
+                rank[last_move.end_col + 1] = rank[last_move.end_col - 1]
+                rank[last_move.end_col - 1] = EMPTY
             else:  # Queen side
-                self.board[last_move.end_row][last_move.end_col - 2] = self.board[last_move.end_row][last_move.end_col + 1]
-                self.board[last_move.end_row][last_move.end_col + 1] = EMPTY
+                rank[last_move.end_col - 2] = rank[last_move.end_col + 1]
+                rank[last_move.end_col + 1] = EMPTY
 
         # Restore the piece sets
         friendly_pieces = self.white_pieces if self.white_to_move else self.black_pieces
@@ -871,19 +881,35 @@ class GameState:
 
         if PIECE_TYPE[piece_moved] == ROOK:
             if start_row == 7:
-                if start_col == 0: self.white_castle_queen_side = False; rights_changed = True
-                elif start_col == 7: self.white_castle_king_side = False; rights_changed = True
+                if start_col == 0:
+                    self.white_castle_queen_side = False
+                    rights_changed = True
+                elif start_col == 7:
+                    self.white_castle_king_side = False
+                    rights_changed = True
             elif start_row == 0:
-                if start_col == 0: self.black_castle_queen_side = False; rights_changed = True
-                elif start_col == 7: self.black_castle_king_side = False; rights_changed = True
+                if start_col == 0:
+                    self.black_castle_queen_side = False
+                    rights_changed = True
+                elif start_col == 7:
+                    self.black_castle_king_side = False
+                    rights_changed = True
 
         if captured_piece != EMPTY and PIECE_TYPE[captured_piece] == ROOK:
             if end_row == 7:
-                if end_col == 0: self.white_castle_queen_side = False; rights_changed = True
-                elif end_col == 7: self.white_castle_king_side = False; rights_changed = True
+                if end_col == 0:
+                    self.white_castle_queen_side = False
+                    rights_changed = True
+                elif end_col == 7:
+                    self.white_castle_king_side = False
+                    rights_changed = True
             elif end_row == 0:
-                if end_col == 0: self.black_castle_queen_side = False; rights_changed = True
-                elif end_col == 7: self.black_castle_king_side = False; rights_changed = True
+                if end_col == 0:
+                    self.black_castle_queen_side = False
+                    rights_changed = True
+                elif end_col == 7:
+                    self.black_castle_king_side = False
+                    rights_changed = True
 
         self.white_to_move = not self.white_to_move
 
@@ -1125,8 +1151,10 @@ class GameState:
                     elif 4 <= i <= 7 and enemy_piece_type in (BISHOP, QUEEN):
                         return True
                     elif k == 0 and enemy_piece_type == PAWN:
-                        if enemy_is_black and 4 <= i <= 5: return True
-                        elif not enemy_is_black and 6 <= i <= 7: return True
+                        if enemy_is_black and 4 <= i <= 5:
+                            return True
+                        if not enemy_is_black and 6 <= i <= 7:
+                            return True
                         # A harmless pawn still blocks sliders behind it
                         break
                     elif k == 0 and enemy_piece_type == KING:
@@ -1157,21 +1185,29 @@ class GameState:
             self.black_castle_queen_side = False
         elif move.piece_moved == WR:
             if move.start_row == 7:
-                if move.start_col == 0: self.white_castle_queen_side = False
-                elif move.start_col == 7: self.white_castle_king_side = False
+                if move.start_col == 0:
+                    self.white_castle_queen_side = False
+                elif move.start_col == 7:
+                    self.white_castle_king_side = False
         elif move.piece_moved == BR:
             if move.start_row == 0:
-                if move.start_col == 0: self.black_castle_queen_side = False
-                elif move.start_col == 7: self.black_castle_king_side = False
+                if move.start_col == 0:
+                    self.black_castle_queen_side = False
+                elif move.start_col == 7:
+                    self.black_castle_king_side = False
 
         if move.piece_captured == WR:
             if move.end_row == 7:
-                if move.end_col == 0: self.white_castle_queen_side = False
-                elif move.end_col == 7: self.white_castle_king_side = False
+                if move.end_col == 0:
+                    self.white_castle_queen_side = False
+                elif move.end_col == 7:
+                    self.white_castle_king_side = False
         elif move.piece_captured == BR:
             if move.end_row == 0:
-                if move.end_col == 0: self.black_castle_queen_side = False
-                elif move.end_col == 7: self.black_castle_king_side = False
+                if move.end_col == 0:
+                    self.black_castle_queen_side = False
+                elif move.end_col == 7:
+                    self.black_castle_king_side = False
 
         self.castle_rights_log.append(
             CastleRights(

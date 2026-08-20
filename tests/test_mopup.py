@@ -55,7 +55,7 @@ def test_mopup_stays_quiet_without_a_mateable_advantage(custom_gs):
     centre = custom_gs(_board({'a1': 'wK', 'c3': 'wB', 'g7': 'bN', 'd4': 'bK'}))
     rim = custom_gs(_board({'a1': 'wK', 'c3': 'wB', 'g7': 'bN', 'd8': 'bK'}))
     # A lone bishop is 330, well under the rook-sized floor the gate requires.
-    assert 330 < MOPUP_MIN_ADVANTAGE
+    assert MOPUP_MIN_ADVANTAGE > 330
     king_table_only = evaluate(rim) - evaluate(centre)
     # Same position with the bishop swapped for a rook *does* cross the floor,
     # so the difference there must be strictly larger than the tables alone.

@@ -23,7 +23,7 @@ The stack:
 | Engine core | Pure stdlib, zero dependencies | This is what lets the engine run under PyPy |
 | Runtime accel | PyPy 3.11 subprocess | The JIT gives a large speedup on the hot search loop. Auto-detected, never required |
 | GUI | pygame-ce | Desktop game plus review screen |
-| Tooling | uv, pytest, mypy (strict) | A reproducible environment. 159 tests and a clean type check gate every change |
+| Tooling | uv, pytest, mypy (strict), ruff | A reproducible environment. 159 tests, a clean type check and a clean lint gate every change |
 | Deployment | lichess-bot bridge, macOS | The engine speaks UCI, so a standard bridge can host it |
 | Measurement | Stockfish as referee, fastchess for SPRT | An engine cannot grade itself, because it misjudges a position identically when playing and when grading |
 
@@ -1320,7 +1320,7 @@ degrades sharply the moment it runs out while the position is still complex.
 
 ## Testing and validation
 
-159 tests plus strict mypy across 43 source files, and both gate every change.
+159 tests, strict mypy across 43 source files, and a clean ruff run; all three gate every change.
 
 | Method | What it proves | Result |
 |---|---|---|

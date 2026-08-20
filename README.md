@@ -15,6 +15,7 @@ broke, what was measured, and what each dead end cost.
 ![Runtime](https://img.shields.io/badge/runs%20on-CPython%20or%20PyPy-4a3aa7?style=flat-square)
 ![Tests](https://img.shields.io/badge/tests-159%20passing-1baf7a?style=flat-square)
 ![mypy](https://img.shields.io/badge/mypy-strict-2a78d6?style=flat-square)
+![ruff](https://img.shields.io/badge/ruff-clean-d7ff64?style=flat-square)
 ![Status](https://img.shields.io/badge/status-feature%20complete-6b7280?style=flat-square)
 
 <p align="center">
@@ -303,11 +304,12 @@ confident, well-formatted, meaningless number.
 ```bash
 uv run pytest tests/ -q                                     # 159 tests
 uv run mypy main.py config.py engine/ gui/ tests/            # strict
+uv run ruff check .                                          # lint
 uv run --no-project python -m engine.tools.bench             # node counts + speed
 uv run --no-project python -m engine.tools.selfplay          # 20-game smoke test
 ```
 
-Both of the first two gate every change. Engine correctness is anchored by
+The first three gate every change. Engine correctness is anchored by
 perft node counts, depths 1-4 from the start position plus Kiwipete, an
 exact-value oracle, which once caught a bug worth **two nodes out of 4.8
 million** that no amount of playing would have found.
@@ -362,7 +364,7 @@ work: the tooling that measures it, and the data that tuned it.
 | [fastchess](https://github.com/Disservin/fastchess) | Runs the SPRT matches behind `engine/tools/sprt.py`. |
 | [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot) (AGPL-3.0) | The bridge between this engine and the Lichess API. Kept as a separate clone; see [`deploy/`](deploy/README.md). |
 | [python-chess](https://github.com/niklasf/python-chess) | Not a dependency. Used once as the bitboard baseline in the representation benchmark, which is how that rewrite got rejected on evidence. |
-| [pygame-ce](https://pyga.me/), [PyPy](https://pypy.org/), [uv](https://docs.astral.sh/uv/), pytest, mypy | The GUI, the JIT that hosts the engine, the environment manager, and the two quality gates. |
+| [pygame-ce](https://pyga.me/), [PyPy](https://pypy.org/), [uv](https://docs.astral.sh/uv/), pytest, mypy, [ruff](https://docs.astral.sh/ruff/) | The GUI, the JIT that hosts the engine, the environment manager, and the three quality gates. |
 
 **Data**
 

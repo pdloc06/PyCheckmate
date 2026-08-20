@@ -537,7 +537,7 @@ def run_review(
             # Mid-variation: keep the prefix, replace the tail. The analyser
             # cannot truncate, so the shorter line gets a fresh one.
             var_worker.stop()
-            var_moves = var_moves[:var_cursor] + [matched]
+            var_moves = [*var_moves[:var_cursor], matched]
             var_worker = analysis.GameAnalysis(
                 var_fen, [move.to_ai_tuple() for move in var_moves],
                 config.REVIEW_MAX_DEPTH, config.REVIEW_TIME_LIMIT,
@@ -826,7 +826,8 @@ def run_game(
 
                 # The promotion picker swallows clicks while it is up
                 if promoting_move is not None:
-                    menu_bg_rect, _, menu_rects = ui.get_promotion_menu_rects(promoting_move, board_flipped)
+                    _bg, _shadow, menu_rects = ui.get_promotion_menu_rects(
+                        promoting_move, board_flipped)
                     clicked_option = None
                     for rect, option in menu_rects:
                         if rect.collidepoint(location):

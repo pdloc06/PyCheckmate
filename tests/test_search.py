@@ -2,6 +2,7 @@
 The search: tactical correctness, state preservation, the evaluation terms,
 the transposition table, the 50-move rule, and the UCI adapter helpers.
 """
+import itertools
 import time
 
 import pytest
@@ -11,7 +12,12 @@ from engine.board import (
     GameState, Move, PAWN, BISHOP, QUEEN, WP, WN, WB, WR, WQ, BP,
 )
 from engine.movegen import generate_legal
-from engine.eval import BISHOP_PAIR_BONUS, CHECKMATE_SCORE, DRAW_SCORE, ISOLATED_PAWN_PENALTY, KING_SHIELD_BONUS, MATE_THRESHOLD, MOBILITY_BONUS, PASSED_PAWN_BONUS_END, PHASE_MATERIAL_MAX, PHASE_MAX, PIECE_VALUES, PST, _EVAL_CACHE, _mobility, evaluate
+from engine.eval import (
+    BISHOP_PAIR_BONUS, CHECKMATE_SCORE, DRAW_SCORE, ISOLATED_PAWN_PENALTY,
+    KING_SHIELD_BONUS, MATE_THRESHOLD, MOBILITY_BONUS, PASSED_PAWN_BONUS_END,
+    PHASE_MATERIAL_MAX, PHASE_MAX, PIECE_VALUES, PST, _EVAL_CACHE, _mobility,
+    evaluate,
+)
 from engine import search
 from engine.search import (
     HALFMOVE_DRAW_LIMIT, HALFMOVE_FADE_START, _fade_toward_draw, _root_rng,
@@ -209,7 +215,7 @@ def test_uci_build_position_startpos_with_moves():
 def test_uci_build_position_from_fen():
     """'position fen ...' parses the position and side to move."""
     fen = '6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1'
-    gs = uci.build_position(['fen'] + fen.split())
+    gs = uci.build_position(['fen', *fen.split()])
     assert gs.to_fen() == fen
 
 
@@ -503,10 +509,10 @@ def test_settled_search_narrows_the_gate_one_step_at_a_time():
     """
     budget = 4.0
     gates = [search.soft_stop_gate(budget, stable, panic=False)
-             for stable in range(0, 8)]
+             for stable in range(8)]
     # Narrowing one step per stable iteration...
     assert gates[0] == pytest.approx(budget * search.SOFT_STOP_FRACTION)
-    for earlier, later in zip(gates, gates[1:]):
+    for earlier, later in itertools.pairwise(gates):
         assert later <= earlier
     # ...down to half the budget, and no further
     assert gates[search.STABILITY_MAX_STEPS] == pytest.approx(budget * 0.5)

@@ -303,7 +303,7 @@ def is_sacrifice(gs: GameState, move: MoveTuple) -> bool:
     bool
         True at roughly two pawns of net material or more.
     """
-    start_row, start_col, end_row, end_col, move_type = move
+    start_row, start_col, end_row, end_col, _move_type = move
     board = gs.board
     piece = board[start_row][start_col]
     kind = PIECE_TYPE[piece]

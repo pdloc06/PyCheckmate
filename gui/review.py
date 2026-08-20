@@ -652,7 +652,8 @@ def get_clipboard_text() -> str:
         pass
     if sys.platform == 'darwin':
         try:
-            result = subprocess.run(['pbpaste'], capture_output=True, text=True, timeout=2)
+            result = subprocess.run(['pbpaste'], capture_output=True, text=True,
+                                    timeout=2, check=False)
             return result.stdout
         except (OSError, subprocess.TimeoutExpired):
             return ''
