@@ -91,9 +91,9 @@ def test_piece_tracking_sync_castling(gs):
 def test_ambiguous_notation_different_file(empty_kings_gs):
     """Notation: Differentiate identical pieces attacking the same square by file."""
     gs = empty_kings_gs
-    gs.board[6][3] = WN;
+    gs.board[6][3] = WN
     gs.white_pieces.add((6, 3))
-    gs.board[7][6] = WN;
+    gs.board[7][6] = WN
     gs.white_pieces.add((7, 6))
 
     valid_moves = generate_legal(gs, for_ai=False)
@@ -107,9 +107,9 @@ def test_ambiguous_notation_different_file(empty_kings_gs):
 def test_ambiguous_notation_same_file(empty_kings_gs):
     """Notation: Differentiate identical pieces on the same file by rank."""
     gs = empty_kings_gs
-    gs.board[7][5] = WN;
+    gs.board[7][5] = WN
     gs.white_pieces.add((7, 5))
-    gs.board[3][5] = WN;
+    gs.board[3][5] = WN
     gs.white_pieces.add((3, 5))
 
     valid_moves = generate_legal(gs, for_ai=False)
@@ -123,11 +123,11 @@ def test_ambiguous_notation_same_file(empty_kings_gs):
 def test_ambiguous_notation_file_and_rank_overlap(empty_kings_gs):
     """Notation: Differentiate using both file and rank in complex overlaps."""
     gs = empty_kings_gs
-    gs.board[6][3] = WQ;
+    gs.board[6][3] = WQ
     gs.white_pieces.add((6, 3))
-    gs.board[0][3] = WQ;
+    gs.board[0][3] = WQ
     gs.white_pieces.add((0, 3))
-    gs.board[6][0] = WQ;
+    gs.board[6][0] = WQ
     gs.white_pieces.add((6, 0))
 
     valid_moves = generate_legal(gs, for_ai=False)
@@ -171,9 +171,9 @@ def test_ambiguous_notation_with_capture_and_check(empty_kings_gs):
 def test_for_ai_flag_bypasses_notation(empty_kings_gs):
     """AI Optimizer: Ensure the for_ai flag skips expensive string allocations."""
     gs = empty_kings_gs
-    gs.board[6][3] = WN;
+    gs.board[6][3] = WN
     gs.white_pieces.add((6, 3))
-    gs.board[7][6] = WN;
+    gs.board[7][6] = WN
     gs.white_pieces.add((7, 6))
 
     valid_moves = generate_legal(gs, for_ai=True)

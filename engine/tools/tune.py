@@ -83,7 +83,7 @@ import math
 import os
 import random
 import sys
-from typing import Callable
+from collections.abc import Callable
 
 from engine import eval as ev
 from engine.board import GameState
@@ -207,7 +207,7 @@ def mean_squared_error(positions: list[GameState], results: list[float],
     # so it must be dropped whenever they change
     ev._EVAL_CACHE.clear()
     total = 0.0
-    for position, result in zip(positions, results):
+    for position, result in zip(positions, results, strict=True):
         diff = result - sigmoid(ev.evaluate(position), k)
         total += diff * diff
     return total / len(positions)

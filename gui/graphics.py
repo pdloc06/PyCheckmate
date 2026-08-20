@@ -91,7 +91,7 @@ def apply_square_click(sq_selected: Square | None, player_clicks: list[Square],
     """
     if sq_selected == clicked_square:
         return None, []
-    return clicked_square, player_clicks + [clicked_square]
+    return clicked_square, [*player_clicks, clicked_square]
 
 
 def match_click_move(valid_moves: list[Move],
@@ -205,7 +205,7 @@ def cache_coordinate_fonts(coord_font: pg.font.Font) -> None:
     Pre-render the rank and file labels, in both square colours, so drawing
     the board is a blit rather than a text render per square.
     """
-    for color_name, bg_color in zip(['white', 'grey'], config.board_colors):
+    for color_name in ('white', 'grey'):
         text_color = config.board_colors[1] if color_name == 'white' else config.board_colors[0]
 
         # Ranks 1-8

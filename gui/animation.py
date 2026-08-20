@@ -51,7 +51,8 @@ def animate_move(
     frames_per_square = 5
     frame_count = (row_distance + col_distance) * frames_per_square
 
-    if frame_count == 0: return  # nothing to animate
+    if frame_count == 0:
+        return  # nothing to animate
 
     # The vacated square never moves, so compute it once
     erase_x, erase_y = graphics.board_to_screen(erase_row, erase_col, board_flipped)

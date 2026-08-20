@@ -16,8 +16,53 @@ dependencies = [
 dev = [
     "pytest==9.1.1",
     "mypy==2.3.0; platform_python_implementation != 'PyPy'",
+    "ruff==0.16.3",
 ]
 
 [tool.uv]
 # Pure scripts + assets, nothing to build into a wheel: manage the venv only
 package = false
+
+[tool.ruff]
+target-version = "py310"
+# A ceiling, not a target: the code is hand-wrapped near 80, and this only
+# catches the lines that run away entirely.
+line-length = 120
+
+[tool.ruff.lint]
+# Selected explicitly rather than inherited: ruff's default set changes between
+# releases, and a gate that moves under you is not a gate.
+select = [
+    "E4", "E5", "E7", "E9",  # pycodestyle: imports, line length, statements, syntax
+    "F",               # pyflakes: undefined names, unused imports
+    "W",               # trailing whitespace and friends
+    "B",               # bugbear: likely bugs
+    "UP",              # pyupgrade: outdated idioms
+    "SIM",             # simplifiable constructs
+    "PIE",             # small unnecessary code
+    "RUF",             # ruff's own rules
+    "PLE", "PLW",      # pylint errors and warnings
+]
+# Import sorting (I) is deliberately absent: the engine's imports are grouped by
+# hand along the board <- movegen <- eval <- search chain, and isort would only
+# reshuffle them alphabetically.
+ignore = [
+    # Nested ifs are how this codebase writes "cheap guard, then expensive
+    # test" -- the node-count gate before the clock syscall, the captures-only
+    # test before an attack scan. Collapsing them keeps the behaviour and
+    # loses the structure.
+    "SIM102",
+    # Same reason as SIM102, plus the merged condition runs past the line
+    # limit in the attack scan.
+    "SIM114",
+    # `any()`/`all()` over a generator is slower than the plain loop it would
+    # replace, and both sites are on the search's hot path.
+    "SIM110",
+    # `x in (A, B, C)` rebuilds the tuple on every call when A/B/C are module
+    # globals rather than literals: measured 2.4x slower than the chained
+    # `==` it replaces, on a line that runs per enemy piece per evaluation.
+    "SIM109",
+    # The lazily-loaded book, engine subprocess and search generation counter
+    # are module-level caches by design; `global` is the mechanism, not a slip.
+    "PLW0603",
+]

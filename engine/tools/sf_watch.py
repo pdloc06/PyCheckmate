@@ -92,11 +92,11 @@ def engine_version() -> str:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
         rev = subprocess.run(['git', '-C', root, 'rev-parse', '--short', 'HEAD'],
-                             capture_output=True, text=True, timeout=10)
+                             capture_output=True, text=True, timeout=10, check=False)
         if rev.returncode != 0:
             return 'unknown'
         dirty = subprocess.run(['git', '-C', root, 'status', '--porcelain'],
-                               capture_output=True, text=True, timeout=10)
+                               capture_output=True, text=True, timeout=10, check=False)
         suffix = '-dirty' if dirty.stdout.strip() else ''
         return rev.stdout.strip() + suffix
     except (OSError, subprocess.TimeoutExpired):
@@ -172,7 +172,7 @@ def bot_is_playing() -> bool:
     """
     try:
         found = subprocess.run(['pgrep', '-f', ENGINE_PROCESS_PATTERN],
-                               capture_output=True, text=True, timeout=10)
+                               capture_output=True, text=True, timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         # Cannot tell, so assume busy: delaying analysis is harmless, running
         # it during a live game is not
@@ -256,7 +256,8 @@ def analyse(path: str, engine: UciEngineClient, depth: int,
     dict or None
         None when the file will not parse or the bot did not play in it.
     """
-    text = open(path, encoding='utf-8', errors='replace').read()
+    with open(path, encoding='utf-8', errors='replace') as handle:
+        text = handle.read()
 
     def header(name: str) -> str:
         found = re.search(rf'\[{name} "([^"]*)"', text)
@@ -449,7 +450,7 @@ def main() -> None:
                         args.log)
                     engine = None
                     continue
-                except Exception as exc:  # noqa: BLE001 - must not stop the watch
+                except Exception as exc:
                     log(f'skipping {os.path.basename(path)}: {exc!r}', args.log)
                     record = {'file': os.path.basename(path),
                               'error': repr(exc)}

@@ -33,7 +33,7 @@ import sys
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Iterator
+from collections.abc import Iterator
 
 from engine.board import GameState
 from engine.pgn import PgnError, parse_pgn, san_to_move

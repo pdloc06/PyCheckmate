@@ -580,16 +580,10 @@ def evaluate(gs: GameState) -> int:
 
         # King-attacker pressure: ring squares the enemy controls, squared.
         # A surrounded black king scores positive, a white one negative.
-        if black_queen:
-            w_danger = _king_zone_attack_count(
-                board, wk_row, wk_col, gs.black_pieces, False)
-        else:
-            w_danger = 0
-        if white_queen:
-            b_danger = _king_zone_attack_count(
-                board, bk_row, bk_col, gs.white_pieces, True)
-        else:
-            b_danger = 0
+        w_danger = (_king_zone_attack_count(board, wk_row, wk_col, gs.black_pieces, False)
+                    if black_queen else 0)
+        b_danger = (_king_zone_attack_count(board, bk_row, bk_col, gs.white_pieces, True)
+                    if white_queen else 0)
         danger = b_danger * b_danger - w_danger * w_danger
         score += danger * KING_ATTACKER_WEIGHT * phase // PHASE_MAX
 

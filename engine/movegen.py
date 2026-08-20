@@ -153,7 +153,7 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
                     move_map[key] = []
                 move_map[key].append(move)
 
-        for key, matching_moves in move_map.items():
+        for matching_moves in move_map.values():
             if len(matching_moves) > 1:
                 for move in matching_moves:
                     cols = [m.start_col for m in matching_moves]

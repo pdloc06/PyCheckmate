@@ -445,7 +445,8 @@ def draw_move_log(
 
     # Draw only the visible window
     for i in range(start_line, start_line + max_lines):
-        if i >= len(move_texts): break
+        if i >= len(move_texts):
+            break
         num_str, w_move, b_move = move_texts[i]
 
         # Zebra striping
@@ -510,7 +511,7 @@ def draw_move_log(
     if show_review:
         buttons.insert(1, review_btn)
         labels.insert(1, "Review Game")
-    for btn, txt in zip(buttons, labels):
+    for btn, txt in zip(buttons, labels, strict=True):
         draw_button(screen, btn, txt, font, radius=5)
 
 

@@ -10,7 +10,7 @@ PyCheckmate is a personal **learning project**: a Pygame chess game with a from-
 
 ## Commands
 
-The project is uv-managed (`pyproject.toml` + `uv.lock` + `.python-version`); `uv sync` builds `.venv` with CPython 3.14, pygame-ce, pytest, and mypy.
+The project is uv-managed (`pyproject.toml` + `uv.lock` + `.python-version`); `uv sync` builds `.venv` with CPython 3.14, pygame-ce, pytest, mypy, and ruff.
 
 ```bash
 uv run main.py                      # Run the game (opens the menu, needs a display)
@@ -18,6 +18,8 @@ uv run pytest tests/ -q             # Run the full test suite
 uv run pytest tests/test_search.py -q                        # One file
 uv run pytest tests/test_ai_interface.py::test_perft_initial_position -q   # One test
 uv run mypy main.py config.py engine/ gui/ tests/           # Type check (config in mypy.ini)
+uv run ruff check .                                         # Lint (config in pyproject.toml)
+uv run ruff check . --fix                                   # ...and apply the safe fixes
 uv run --no-project python -m engine.uci                    # UCI engine REPL
 uv run --no-project python -m engine.tools.bench                  # Engine benchmark (add -p pypy3.11 to compare)
 
@@ -50,7 +52,9 @@ likewise needs a PGN corpus (`lichess_elite.zip`, ~150 MB) in that same data
 dir and prints its `curl` line if absent; its *output*, `books/book.json`, is
 small and **is** committed so the engine ships with its book.
 
-Run `pytest` and the full `mypy` command above before finishing any change — they are the project's quality gates.
+Run `pytest`, the full `mypy` command, and `ruff check .` before finishing any change — they are the project's three quality gates.
+
+Ruff's rule set is pinned explicitly in `pyproject.toml` rather than inherited, because ruff's defaults move between releases and a gate that moves under you is not a gate. Four rules are switched off there with their reasons: `SIM102`/`SIM114` (nested ifs are how the hot paths write "cheap guard, then expensive test"), `SIM110` (a generator is slower than the loop it would replace), and `PLW0603` (the lazily-loaded book, engine subprocess and generation counter are module-level caches by design). Import sorting is not enabled at all: the engine's imports are grouped by hand along the `board <- movegen <- eval <- search` chain.
 
 GUI code can be exercised headlessly with `SDL_VIDEODRIVER=dummy`. PyPy (installed via `uv python install pypy3.11`) hosts the AI subprocess at runtime and can run any `engine/` module; it is auto-detected, never required.
 

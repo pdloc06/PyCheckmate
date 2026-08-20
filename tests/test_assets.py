@@ -20,10 +20,10 @@ import pytest
 # run on a machine with no display attached.
 os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 
-import pygame as pg  # noqa: E402
+import pygame as pg
 
-import config  # noqa: E402
-from gui import graphics  # noqa: E402
+import config
+from gui import graphics
 
 PIECES = ['bB', 'bK', 'bN', 'bP', 'bQ', 'bR', 'wB', 'wK', 'wN', 'wP', 'wQ', 'wR']
 

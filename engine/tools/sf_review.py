@@ -177,7 +177,8 @@ def analyse_game(path: str, engine: UciEngineClient, depth: int
         `(our_colour, moves)`, each move being `(is_ours, centipawn_loss)`.
         None when the file will not parse or the bot did not play in it.
     """
-    text = open(path, encoding='utf-8', errors='replace').read()
+    with open(path, encoding='utf-8', errors='replace') as handle:
+        text = handle.read()
     white = (re.search(r'\[White "([^"]*)"', text) or [None, ''])[1]
     black = (re.search(r'\[Black "([^"]*)"', text) or [None, ''])[1]
     if OUR_NAME not in (white, black):
