@@ -2,14 +2,11 @@
 Measurement and operations tooling: everything that *studies* the engine
 rather than being part of it.
 
-The split is not cosmetic. `engine/` proper is pure stdlib so that it runs
-under PyPy, where the JIT is worth ~1.3x on the search and ~2.3x on move
-generation, and so that the UCI subprocess can be hosted there. These modules are under no such constraint —
-they shell out to `stockfish` and `fastchess`, read game records, and are only
-ever run by hand or by the `bot` script.
+`engine/` proper stays pure stdlib so it can run under PyPy. These modules
+carry no such constraint — they shell out to `stockfish` and `fastchess`, read
+game records, and only ever run by hand or from the `bot` script.
 
-The dependency runs one way: tools import from the engine, the engine never
-imports from tools.
+The dependency runs one way: tools import the engine, never the reverse.
 
 Modules
 -------
@@ -19,4 +16,6 @@ sprt      : fastchess wrapper for sequential probability ratio tests
 selfplay  : engine-vs-engine games
 sf_review : Stockfish grading of a directory of games
 sf_watch  : background watcher that grades each game as the bot finishes it
+tune      : Texel fitting of the evaluation constants
+build_book: build books/book.json from a PGN corpus
 """

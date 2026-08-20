@@ -1,14 +1,12 @@
 """
-Test suite covering the AI-facing engine interface: lightweight move
-execution consistency (perft), piece-set/Zobrist synchronization, null
-moves, FEN round trips, and AI tuple <-> Move conversions.
+The AI-facing interface: perft, piece-set and Zobrist synchronization, null
+moves, FEN round trips, and tuple <-> Move conversion.
 """
 import random
 
 from engine.board import GameState, Move, PIECE_TYPE, EMPTY, KING, WP, WR, WK, BP
 from engine.movegen import generate_legal
-# The bench needs the same node counter to prove its runs are deterministic, so
-# it owns the one copy and the tests import it rather than keeping a twin.
+# The bench owns the one copy of perft; a twin here could drift from it.
 from engine.tools.bench import perft
 
 START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
@@ -16,7 +14,7 @@ START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 
 # --- Helpers ---
 def pieces_from_board(gs: GameState) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
-    """Rebuild the white/black piece coordinate sets directly from the board."""
+    """Rebuild both piece sets from the board itself."""
     white: set[tuple[int, int]] = set()
     black: set[tuple[int, int]] = set()
     for r in range(8):
@@ -29,7 +27,7 @@ def pieces_from_board(gs: GameState) -> tuple[set[tuple[int, int]], set[tuple[in
 
 # --- Perft: end-to-end correctness of generation + make/unmake ---
 def test_perft_initial_position(gs):
-    """Verify known perft node counts from the initial position."""
+    """Known perft counts from the start position."""
     assert perft(gs, 1) == 20
     assert perft(gs, 2) == 400
     assert perft(gs, 3) == 8902
@@ -37,10 +35,9 @@ def test_perft_initial_position(gs):
 
 
 def test_perft_kiwipete():
-    """Verify perft counts for Kiwipete, the classic edge-case stress position.
-
-    It exercises castling, pins, en passant, and promotions at once, so it
-    catches move generation bugs the quiet initial position misses.
+    """
+    Perft on Kiwipete, which exercises castling, pins, en passant and
+    promotions at once — the bugs a quiet start position misses.
     """
     gs = GameState.from_fen(
         'r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1'
@@ -51,11 +48,12 @@ def test_perft_kiwipete():
 
 
 def test_king_can_step_beside_blocked_enemy_pawn():
-    """Regression: a non-attacking adjacent pawn must still block the ray.
+    """
+    A non-attacking adjacent pawn still blocks the ray.
 
-    After 1. e3 d5 2. Ke2 d4 the king may play Kd3: the black pawn on d4
-    does not attack d3, and it shields d3 from the queen on d8. A missing
-    `break` in the attack scan lets that ray pass through the pawn.
+    After 1.e3 d5 2.Ke2 d4, Kd3 is legal: the d4 pawn does not attack d3 but
+    does shield it from the queen on d8. A missing `break` in the attack scan
+    lets that ray pass straight through.
     """
     gs = GameState.from_fen('rnbqkbnr/ppp1pppp/8/8/3p4/4P3/PPPPKPPP/RNBQ1BNR w kq - 0 3')
     king_moves = {
@@ -67,7 +65,7 @@ def test_king_can_step_beside_blocked_enemy_pawn():
 
 
 def test_perft_leaves_state_untouched(gs):
-    """Verify a full perft run restores board, sets, and Zobrist key exactly."""
+    """A full perft run restores board, piece sets and key exactly."""
     board_before = [row[:] for row in gs.board]
     key_before = gs.zobrist_key
 
@@ -80,11 +78,10 @@ def test_perft_leaves_state_untouched(gs):
 
 # --- AI make/unmake synchronization (regression for the piece-set bug) ---
 def test_ai_move_random_walk_keeps_state_synced(gs):
-    """Verify piece sets, Zobrist key and halfmove clock stay exact."""
+    """Piece sets, Zobrist key and halfmove clock stay exact over a random walk."""
     rng = random.Random(42)
     stack = []
-    # Every clock value seen on the way down, so the unwind can check that
-    # each one comes back exactly rather than only the final zero.
+    # Every clock value on the way down, so the unwind checks each one back
     clocks = []
 
     for _ in range(300):
@@ -111,12 +108,11 @@ def test_ai_move_random_walk_keeps_state_synced(gs):
 
 def test_ai_move_halfmove_clock_matches_the_ui_path(gs):
     """
-    The two move pipelines must agree on the 50-move clock.
+    Both move pipelines agree on the 50-move clock.
 
-    `make_move` (UI) and `make_ai_move` (search) maintain the clock through
-    entirely separate code, and the whole point of teaching the search the
-    rule is that it agrees with the rules the game is actually scored by. A
-    pawn move or capture resets; anything else increments.
+    `make_move` and `make_ai_move` maintain it through entirely separate code,
+    and the point of teaching the search the rule is that it matches the one
+    the game is scored by.
     """
     from engine.board import Move
 
@@ -133,7 +129,7 @@ def test_ai_move_halfmove_clock_matches_the_ui_path(gs):
 
 
 def test_ai_castle_move_updates_rook_tracking(custom_gs):
-    """Verify make_ai_move/unmake_ai_move relocate the rook in the piece sets."""
+    """Castling relocates the rook in the piece sets, both ways."""
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[7][4] = 'wK'
     empty_board[7][7] = 'wR'
@@ -152,7 +148,7 @@ def test_ai_castle_move_updates_rook_tracking(custom_gs):
 
 # --- Null moves ---
 def test_null_move_round_trip(gs):
-    """Verify make_null_move flips only turn/en-passant and reverses exactly."""
+    """A null move flips only the turn and en passant, and reverses exactly."""
     gs.make_move(Move((6, 4), (4, 4), gs.board))  # e4 sets an en-passant square
     key_before = gs.zobrist_key
     ep_before = gs.enpassant_possible
@@ -171,7 +167,7 @@ def test_null_move_round_trip(gs):
 
 # --- Zobrist properties ---
 def test_zobrist_same_position_same_key(gs):
-    """Verify transposing move orders reach the same Zobrist key."""
+    """Transposing move orders reach the same key."""
     other = GameState()
 
     for move in [((7, 6), (5, 5)), ((0, 6), (2, 5)), ((6, 4), (5, 4))]:
@@ -183,7 +179,7 @@ def test_zobrist_same_position_same_key(gs):
 
 
 def test_zobrist_differs_by_side_to_move(custom_gs):
-    """Verify identical placements with different side to move hash differently."""
+    """The same placement with the other side to move hashes differently."""
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[7][4] = 'wK'
     empty_board[0][4] = 'bK'
@@ -195,7 +191,7 @@ def test_zobrist_differs_by_side_to_move(custom_gs):
 
 # --- FEN interoperability ---
 def test_from_fen_initial_position(gs):
-    """Verify parsing the standard start FEN reproduces a fresh GameState."""
+    """The start FEN reproduces a fresh GameState."""
     parsed = GameState.from_fen(START_FEN)
     assert parsed.board == gs.board
     assert parsed.white_to_move is True
@@ -203,20 +199,20 @@ def test_from_fen_initial_position(gs):
 
 
 def test_fen_round_trip():
-    """Verify to_fen(from_fen(x)) preserves every FEN field."""
+    """to_fen(from_fen(x)) preserves every field."""
     fen = 'r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1'
     gs = GameState.from_fen(fen)
     assert gs.to_fen() == fen
 
 
 def test_from_fen_en_passant_square():
-    """Verify the FEN en-passant field maps to the engine's target square."""
+    """The FEN en-passant field maps to the engine's target square."""
     gs = GameState.from_fen('rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR w KQkq e6 0 2')
     assert gs.enpassant_possible == (2, 4)  # e6
 
 
 def test_from_fen_castling_rights():
-    """Verify partial castling rights parse correctly."""
+    """Partial castling rights parse correctly."""
     gs = GameState.from_fen('r3k2r/8/8/8/8/8/8/R3K2R w Kq - 0 1')
     assert gs.white_castle_king_side is True
     assert gs.white_castle_queen_side is False
@@ -226,14 +222,14 @@ def test_from_fen_castling_rights():
 
 # --- Move conversions and UCI notation ---
 def test_move_ai_tuple_round_trip(gs):
-    """Verify Move -> tuple -> Move survives for every legal opening move."""
+    """Move -> tuple -> Move survives every legal opening move."""
     for move in generate_legal(gs):
         rebuilt = Move.from_ai_tuple(move.to_ai_tuple(), gs.board)
         assert rebuilt == move
 
 
 def test_from_ai_tuple_promotion(custom_gs):
-    """Verify AI promotion codes map to the right promotion pieces."""
+    """Promotion codes map to the right pieces."""
     empty_board = [['--' for _ in range(8)] for _ in range(8)]
     empty_board[1][0] = 'wP'
     empty_board[7][4] = 'wK'
@@ -247,7 +243,7 @@ def test_from_ai_tuple_promotion(custom_gs):
 
 
 def test_uci_notation(gs):
-    """Verify UCI coordinate output, including the promotion suffix."""
+    """UCI output, including the promotion suffix."""
     assert Move.normal((6, 4), (4, 4), gs.board).get_uci_notation() == 'e2e4'
 
     empty_board = [[EMPTY for _ in range(8)] for _ in range(8)]

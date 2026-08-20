@@ -1,33 +1,27 @@
 """
-Move-quality analysis for the game-review feature (chess.com style).
+Move-quality analysis for the game review, chess.com style.
 
-The core idea mirrors chess.com's Game Review: a raw centipawn score is hard
-to reason about, so every evaluation is first converted into a *win
-percentage* — the mover's expected chance of winning — using the logistic
-curve popularized by Lichess's accuracy metric. A move is then graded by how
-much win percentage it threw away compared to the engine's preferred move:
+A raw centipawn score is hard to reason about, so every evaluation is first
+converted to a *win percentage* through the logistic curve Lichess fitted for
+its accuracy metric. A move is then graded by how much win% it threw away
+against the engine's preferred move:
 
-- ``best`` (played the engine move), ``excellent``, ``good``, ``inaccuracy``,
-  ``mistake``, ``blunder``: a ladder of increasing win% loss, with thresholds
-  close to chess.com's published bands (~1 / 3.5 / 7 / 10 / 20 percent).
-- ``brilliant``: a best move that *sacrifices* material — chess.com only
-  awards it when you weren't losing after the move and weren't already
-  completely winning without it.
-- ``great_find``: the *only* good move — every alternative would have
-  significantly worsened the position (verified with a second search that
-  excludes the best move).
-- ``missed_win``: the mover had a forced mate or an overwhelming position and
-  let it slip ("Miss" on chess.com).
-- ``book``: still inside well-known opening theory.
+- ``best`` / ``excellent`` / ``good`` / ``inaccuracy`` / ``mistake`` /
+  ``blunder``: a ladder of increasing win% loss (~1 / 3.5 / 7 / 10 / 20).
+- ``brilliant``: a best move that sacrifices material, awarded only when the
+  mover was neither losing after it nor already winning without it.
+- ``great_find``: the only good move, verified by a second search that
+  excludes the best move.
+- ``missed_win``: a forced mate or overwhelming position let slip.
+- ``book``: still inside known opening theory.
 - ``forced``: the only legal move, so no credit and no blame.
 
-Analysing a whole game just means evaluating every position once: the score
-of position *i+1* serves both as "what the played move achieved" for move
-*i* and as the baseline for move *i+1*, so a game of N moves costs N+1
-searches (plus an occasional second search for great-move detection).
+Analysing a game is just evaluating every position once: the score of position
+i+1 is both "what move i achieved" and the baseline for move i+1, so N moves
+cost N+1 searches, plus the occasional uniqueness search.
 
-`GameAnalysis` packages that loop on a daemon thread so the GUI can render
-progressively, but the module stays pure stdlib like the rest of `engine/`.
+`GameAnalysis` runs that loop on a daemon thread so the GUI can render
+progressively. Pure stdlib, like the rest of `engine/`.
 """
 import math
 import threading
@@ -47,11 +41,10 @@ from engine.eval import CHECKMATE_SCORE, MATE_THRESHOLD, PIECE_VALUES
 from engine.search import search_position
 from engine.movegen import generate_legal
 
-# Type alias matching movegen's lightweight move format
+# Matches movegen's lightweight move format
 MoveTuple = tuple[int, int, int, int, int]
 
-# Move-quality tags. The values double as the evaluate_icons/ file stems the
-# GUI uses to pick each tag's badge image.
+# Tag values double as the evaluate_icons/ file stems for each badge image
 BRILLIANT = 'brilliant'
 GREAT = 'great_find'
 BEST = 'best'
@@ -64,18 +57,17 @@ MISS = 'missed_win'
 BLUNDER = 'blunder'
 FORCED = 'forced'
 
-# Logistic steepness of the centipawns -> win% curve (the constant Lichess
-# fitted for its accuracy metric; chess.com's model behaves very similarly)
+# Steepness of the centipawns -> win% curve, as fitted by Lichess
 _WIN_PERCENT_K = 0.00368208
 
-# Win%-loss ladder, patterned after chess.com's published thresholds
+# The win%-loss ladder, following chess.com's published thresholds
 _BEST_DROP = 1.0
 _EXCELLENT_DROP = 3.5
 _GOOD_DROP = 7.0
 _INACCURACY_DROP = 10.0
 _MISTAKE_DROP = 20.0
 
-# A "great find" must beat the second-best move by this much win% and the
+# A great find must beat the second-best move by this much, and that
 # alternative must not itself still be fine
 _GREAT_GAP = 15.0
 _GREAT_SECOND_BEST_CAP = 60.0
@@ -87,8 +79,8 @@ _BRILLIANT_MAX_BEFORE = 95.0
 # A "miss" is only called when real damage was done
 _MISS_MIN_DROP = 4.0
 
-# Material a move must give up (beyond what it captures) to read as a
-# sacrifice, in centipawns — roughly "a minor piece for a pawn or worse"
+# Centipawns a move must give up beyond what it captures to read as a
+# sacrifice: roughly a minor piece for a pawn, or worse
 _SACRIFICE_MARGIN = 200
 
 
@@ -100,12 +92,12 @@ class PositionEval:
     Attributes
     ----------
     score_white : int
-        Evaluation in centipawns from White's perspective. Mate scores are
-        encoded the way the search encodes them (±(CHECKMATE_SCORE - plies)).
+        Centipawns from White's view, mate scores encoded as the search
+        encodes them.
     best_move : MoveTuple or None
-        The engine's preferred move, or None at a terminal position.
+        The engine's choice, None at a terminal position.
     legal_moves : int
-        Number of legal moves in the position (1 means the reply is forced).
+        1 means the reply was forced.
     """
     score_white: int
     best_move: MoveTuple | None
@@ -114,18 +106,13 @@ class PositionEval:
 
 def win_percent(score_cp: int) -> float:
     """
-    Convert a centipawn score into an expected win percentage (0-100).
+    Centipawns -> expected win percentage, 0-100 (50 is dead equal).
 
     Parameters
     ----------
     score_cp : int
-        Score in centipawns from the perspective of the player whose winning
-        chances are being asked about. Mate scores map to 100 or 0.
-
-    Returns
-    -------
-    float
-        The expected win percentage: 50.0 means dead equal.
+        From the view of whoever's chances are being asked about. Mate scores
+        map to 100 or 0.
     """
     if score_cp >= MATE_THRESHOLD:
         return 100.0
@@ -136,20 +123,13 @@ def win_percent(score_cp: int) -> float:
 
 def mate_in(score_cp: int) -> int | None:
     """
-    Extract the moves-to-mate from a mate-encoded score.
-
-    Parameters
-    ----------
-    score_cp : int
-        A search score; mate scores hold CHECKMATE_SCORE minus the mating
-        line's length in plies.
+    Moves to mate from a mate-encoded score.
 
     Returns
     -------
     int or None
-        Full moves until mate (0 for "already checkmated"), or None for a
-        normal, non-mate score. The sign is dropped — combine with the score's
-        own sign to know who is mating.
+        Full moves until mate (0 = already mated), or None for a normal score.
+        Unsigned — read the score's own sign to see who is mating.
     """
     if abs(score_cp) < MATE_THRESHOLD:
         return None
@@ -159,18 +139,8 @@ def mate_in(score_cp: int) -> int | None:
 
 def format_eval(score_white: int) -> str:
     """
-    Render a White-perspective score the way an eval bar labels it.
-
-    Parameters
-    ----------
-    score_white : int
-        Evaluation in centipawns from White's perspective.
-
-    Returns
-    -------
-    str
-        '+1.3' / '-0.4' for normal scores, 'M5' / '-M3' for forced mates,
-        and '#' when the position is already checkmate.
+    Label a White-perspective score for the eval bar: '+1.3', '-0.4', 'M5',
+    '-M3', or '#' when the position is already mate.
     """
     mate = mate_in(score_white)
     if mate is not None:
@@ -187,24 +157,18 @@ def evaluate_position(
     exclude: MoveTuple | None = None,
 ) -> PositionEval:
     """
-    Search one position and return a White-perspective assessment.
+    Search one position and report it from White's perspective.
 
     Parameters
     ----------
     gs : GameState
-        The position to evaluate (mutated during search, then restored).
+        Mutated during the search, then restored.
     max_depth : int
-        Iterative-deepening depth cap for the search.
     time_limit : float
-        Soft time limit in seconds for the search.
+        Soft limit in seconds.
     exclude : MoveTuple, optional
-        A move to remove from the root move list; used to score the best
-        *alternative* when checking whether a move was the only good one.
-
-    Returns
-    -------
-    PositionEval
-        Score (White's perspective), best move, and legal move count.
+        A move to drop from the root list, for scoring the best *alternative*
+        when checking whether a move was the only good one.
     """
     moves = generate_legal(gs, for_ai=True)
     legal_count = len(moves)
@@ -212,8 +176,8 @@ def evaluate_position(
         moves = [m for m in moves if m != exclude]
 
     best_move, score = search_position(gs, moves, max_depth, time_limit)
-    # The search reports from the side to move's perspective; the review
-    # works in White-perspective scores so the eval bar never flips sign
+    # The search reports from the side to move's view; the review works in
+    # White-perspective scores so the eval bar never flips sign
     score_white = score if gs.white_to_move else -score
     return PositionEval(score_white, best_move, legal_count)
 
@@ -228,32 +192,28 @@ def classify_move(
     second_best_score_white: int | None = None,
 ) -> str:
     """
-    Grade one played move, chess.com Game Review style.
+    Grade one played move.
 
     Parameters
     ----------
     move : MoveTuple
-        The move that was played.
-    before : PositionEval
-        Evaluation of the position the move was played in.
-    after : PositionEval
-        Evaluation of the position the move produced.
+        The move played.
+    before, after : PositionEval
+        The positions it was played in and produced.
     white_moved : bool
-        True when White played the move (selects the win% perspective).
+        Selects the win% perspective.
     in_book : bool
-        True when the resulting position is still known opening theory.
+        Whether the resulting position is still theory.
     sacrifice : bool
-        True when the move deliberately gives up material (see
-        `is_sacrifice`).
+        See `is_sacrifice`.
     second_best_score_white : int, optional
-        White-perspective score of the position searched *without* the best
-        move — supplied only when the caller ran the extra uniqueness search
-        (see `needs_uniqueness_check`).
+        Score of the position searched without the best move, supplied only
+        when `needs_uniqueness_check` said so.
 
     Returns
     -------
     str
-        One of the module's tag constants (BRILLIANT ... FORCED).
+        One of the tag constants, BRILLIANT through FORCED.
     """
     if in_book:
         return BOOK
@@ -265,7 +225,7 @@ def classify_move(
     wp_after = win_percent(sign * after.score_white)
     drop = wp_before - wp_after
 
-    # Top of the ladder: the engine move itself, or one just as strong
+    # Top of the ladder: the engine's move, or one just as strong
     if move == before.best_move or drop <= _BEST_DROP:
         if sacrifice and wp_after >= _BRILLIANT_MIN_AFTER and wp_before <= _BRILLIANT_MAX_BEFORE:
             return BRILLIANT
@@ -275,7 +235,7 @@ def classify_move(
                 return GREAT
         return BEST
 
-    # A "miss": a forced mate or an overwhelming position slipped away
+    # A miss: a forced mate or a winning position slipped away
     mate_before = sign * before.score_white >= MATE_THRESHOLD
     mate_after = sign * after.score_white >= MATE_THRESHOLD
     if drop > _MISS_MIN_DROP:
@@ -301,54 +261,47 @@ def needs_uniqueness_check(
     in_book: bool,
 ) -> bool:
     """
-    Decide whether the extra "was this the only good move?" search is worth it.
+    Is the extra "was this the only good move?" search worth running?
 
-    The second search is the expensive part of great-move detection, so it
-    only runs when the played move was the engine's choice in a position that
-    is neither trivial (forced/book) nor already decided.
+    That second search is the expensive part of great-move detection, so it
+    only runs when the played move was the engine's own choice in a position
+    that is neither trivial nor already decided.
 
     Parameters
     ----------
     move, before, after, white_moved, in_book
-        Same meaning as in `classify_move`.
-
-    Returns
-    -------
-    bool
-        True when the caller should search the position again with the best
-        move excluded and pass the result to `classify_move`.
+        As in `classify_move`.
     """
     if in_book or before.legal_moves <= 2 or move != before.best_move:
         return False
     sign = 1 if white_moved else -1
     if sign * before.score_white >= MATE_THRESHOLD:
-        return False  # Mates are "best", not "great finds"
+        return False  # a mate is "best", not a "great find"
     wp_after = win_percent(sign * after.score_white)
     return 30.0 <= wp_after <= 90.0
 
 
 def is_sacrifice(gs: GameState, move: MoveTuple) -> bool:
     """
-    Heuristically decide whether a move deliberately gives up material.
+    Does this move deliberately give up material?
 
-    This is a deliberately lightweight stand-in for a full static exchange
-    evaluation: the move must put a piece (not a pawn or the king) somewhere
-    the opponent can profitably take it — either the square is undefended, or
-    the cheapest capturer is worth less than what it wins. X-rays and pins
-    are ignored, which is acceptable for a badge that only upgrades an
-    already-best move to "brilliant".
+    A lightweight stand-in for full static exchange evaluation: the move must
+    leave a piece (not a pawn or king) where the opponent can profitably take
+    it — undefended, or with a capturer cheaper than the prize. X-rays and
+    pins are ignored, which is fine for a badge that only upgrades an
+    already-best move.
 
     Parameters
     ----------
     gs : GameState
-        The position *before* the move (side to move is the mover).
+        The position *before* the move.
     move : MoveTuple
-        The candidate sacrifice.
+        The candidate.
 
     Returns
     -------
     bool
-        True when the move offers at least ~2 pawns of net material.
+        True at roughly two pawns of net material or more.
     """
     start_row, start_col, end_row, end_col, move_type = move
     board = gs.board
@@ -361,13 +314,12 @@ def is_sacrifice(gs: GameState, move: MoveTuple) -> bool:
     target = board[end_row][end_col]
     captured_value = PIECE_VALUES[target] if target != EMPTY else 0
     if moved_value - captured_value < _SACRIFICE_MARGIN:
-        return False  # Trading down this little is never a real sacrifice
+        return False  # too small to be a real sacrifice
 
     mover_color = 'w' if piece < BP else 'b'
     opponent_color = 'b' if mover_color == 'w' else 'w'
 
-    # Look at the destination square with the move actually played, so the
-    # moved piece no longer shields its own square
+    # Play the move first, so the piece no longer shields its own square
     undo = gs.make_ai_move(move)
     try:
         attackers = _attacker_values(board, end_row, end_col, opponent_color)
@@ -378,10 +330,9 @@ def is_sacrifice(gs: GameState, move: MoveTuple) -> bool:
     if not attackers:
         return False
     if not defenders:
-        return True  # Simply left hanging on purpose
-    # Defended: only a cheaper attacker makes the capture profitable. A king
-    # (value 0) cannot capture a defended square, so it is not an attacker
-    # here.
+        return True  # left hanging on purpose
+    # Defended, so only a cheaper attacker profits. A king (value 0) cannot
+    # capture a defended square at all.
     real_attackers = [value for value in attackers if value > 0]
     return bool(real_attackers) and real_attackers[0] < moved_value
 
@@ -393,25 +344,23 @@ def _attacker_values(
     color: str,
 ) -> list[int]:
     """
-    List the values of `color` pieces attacking a square, cheapest first.
+    Values of `color`'s pieces attacking a square, cheapest first.
 
-    Scans outward from the target square — knight jumps, then each of the
-    eight rays until a piece blocks it — which is much cheaper than asking
-    every enemy piece whether it attacks the square.
+    Scans outward from the target — knight jumps, then each ray until a piece
+    blocks it — which beats asking every enemy piece in turn.
 
     Parameters
     ----------
-    board : list of list of str
-        The board array.
+    board : list of list of int
     row, col : int
-        The square being attacked.
+        The square under attack.
     color : str
-        'w' or 'b': whose attackers to count.
+        'w' or 'b', whose attackers to count.
 
     Returns
     -------
     list of int
-        PIECE_VALUES of each attacker, sorted ascending (kings score 0).
+        Ascending PIECE_VALUES; kings score 0.
     """
     values: list[int] = []
     is_white = color == 'w'
@@ -439,33 +388,31 @@ def _attacker_values(
                     if kind == KING:
                         values.append(PIECE_VALUES[piece])
                     elif kind == PAWN and diagonal:
-                        # A pawn attacks one row toward the enemy side, so a
-                        # white pawn must sit one row *below* its target
+                        # A white pawn attacks upward, so it must sit one
+                        # row below its target
                         if (is_white and d_row == 1) or (not is_white and d_row == -1):
                             values.append(PIECE_VALUES[piece])
-            break  # Any piece, either color, blocks the rest of the ray
-        # (knight deltas handled above; nothing more on this ray)
+            break  # any piece, either colour, blocks the rest of the ray
 
     return sorted(values)
 
 
 def accuracy_from_drops(drops: list[float]) -> float:
     """
-    Estimate a player's accuracy percentage from their per-move win% losses.
+    Accuracy percentage from a player's per-move win% losses.
 
-    Uses the exponential curve Lichess fitted for its accuracy metric (the
-    same family of curve chess.com's accuracy score follows): zero average
-    loss is ~100, and accuracy decays smoothly as the average loss grows.
+    The exponential curve Lichess fitted: zero average loss is ~100, and
+    accuracy decays smoothly as the average grows.
 
     Parameters
     ----------
     drops : list of float
-        Win% lost on each of the player's moves (0 for perfect moves).
+        Win% lost per move; 0 for a perfect move.
 
     Returns
     -------
     float
-        Accuracy percentage, clamped to 0-100.
+        Clamped to 0-100.
     """
     if not drops:
         return 100.0
@@ -481,31 +428,30 @@ def accuracy_from_drops(drops: list[float]) -> float:
 # ----------------------------------------------------------------------
 class GameAnalysis:
     """
-    Background analyser producing evaluations and tags for a whole game.
+    Background analyser: evaluations and tags for a whole game.
 
-    A daemon thread replays the game move by move on its own GameState,
-    evaluating each position once and grading each move as soon as the next
-    position's evaluation exists. The GUI polls the public lists while the
-    thread fills them in — entries are None until computed, and the lists
-    only ever grow, so index-based reads from another thread are safe.
+    A daemon thread replays the game on its own GameState, evaluating each
+    position once and grading each move as soon as the next position's score
+    exists. The GUI polls the public lists as they fill: entries are None
+    until computed and the lists only grow, so cross-thread index reads are
+    safe.
 
     Parameters
     ----------
     start_fen : str
-        FEN of the game's first position.
+        The game's first position.
     moves : list of MoveTuple
-        The game's moves in the lightweight AI tuple format.
+        The game's moves.
     max_depth : int
-        Iterative-deepening depth cap per position.
     time_limit : float
-        Soft time limit in seconds per position.
+        Soft limit in seconds per position.
 
     Attributes
     ----------
     evals : list of PositionEval or None
-        One entry per position; index i is the position before move i.
+        `evals[i]` is the position *before* move i.
     tags : list of str or None
-        One quality tag per move, filled in as analysis progresses.
+        One quality tag per move.
     """
 
     def __init__(
@@ -520,7 +466,7 @@ class GameAnalysis:
         self._time_limit = time_limit
         self._white_starts = start_fen.split()[1] == 'w'
 
-        self._lock = threading.Lock()  # Guards _moves growth from the GUI
+        self._lock = threading.Lock()  # guards _moves growth from the GUI
         self._moves: list[MoveTuple] = list(moves)
         self.evals: list[PositionEval | None] = [None] * (len(self._moves) + 1)
         self.tags: list[str | None] = [None] * len(self._moves)
@@ -530,51 +476,39 @@ class GameAnalysis:
         self._thread.start()
 
     def append_move(self, move: MoveTuple) -> None:
-        """
-        Extend the game with a move played on the analysis board.
-
-        Parameters
-        ----------
-        move : MoveTuple
-            The new move; it must be legal in the game's final position.
-        """
+        """Extend the game with a move legal in its current final position."""
         with self._lock:
             self._moves.append(move)
             self.evals.append(None)
             self.tags.append(None)
 
     def stop(self) -> None:
-        """Ask the worker thread to exit after its current search."""
+        """Ask the worker to exit after its current search."""
         self._stop = True
 
     @property
     def analysed_positions(self) -> int:
-        """Number of positions whose evaluation is already available."""
+        """How many positions are already evaluated."""
         return sum(1 for entry in self.evals if entry is not None)
 
     @property
     def total_positions(self) -> int:
-        """Total number of positions the game currently spans."""
+        """How many positions the game currently spans."""
         return len(self.evals)
 
     @property
     def done(self) -> bool:
-        """True when every currently-known position has been analysed."""
+        """True once every known position has been analysed."""
         return self.analysed_positions == self.total_positions
 
     def accuracy(self, white: bool) -> float | None:
         """
-        Compute one player's accuracy over the analysed moves.
-
-        Parameters
-        ----------
-        white : bool
-            True for White's accuracy, False for Black's.
+        One player's accuracy over the analysed moves.
 
         Returns
         -------
         float or None
-            The accuracy percentage, or None until analysis has finished.
+            None until the analysis has finished.
         """
         if not self.done:
             return None
@@ -592,7 +526,7 @@ class GameAnalysis:
         return accuracy_from_drops(drops)
 
     def _run(self) -> None:
-        """Worker loop: evaluate each position, then grade each move."""
+        """Worker loop: evaluate each position, grade each move."""
         gs = GameState.from_fen(self._start_fen)
         in_book = self._start_fen.startswith(GameState().to_fen().split()[0])
 
@@ -605,19 +539,18 @@ class GameAnalysis:
                 move = self._moves[next_move] if pending else None
 
             if not pending or move is None:
-                # Fully caught up; wait for the GUI to append exploration moves
+                # Caught up; wait for the GUI to append exploration moves
                 time.sleep(0.1)
                 continue
 
             before = self.evals[next_move]
-            assert before is not None  # Filled by the previous iteration
+            assert before is not None  # filled by the previous iteration
             white_moved = gs.white_to_move
             sacrifice = is_sacrifice(gs, move)
 
             gs.make_ai_move(move)
-            # make_ai_move skips the history log (a search-speed optimization),
-            # so maintain it by hand: the searches below seed their repetition
-            # detection from this list
+            # make_ai_move skips the history log, so maintain it by hand —
+            # the searches below seed repetition detection from it
             gs.zobrist_history.append(gs.zobrist_key)
 
             in_book = in_book and book.in_book(gs.zobrist_key)
@@ -635,23 +568,16 @@ class GameAnalysis:
 
     def _score_best_alternative(self, move_index: int, before: PositionEval) -> int:
         """
-        Score `move_index`'s position with its best move excluded.
+        Score the position before `move_index` with its best move excluded.
 
-        The uniqueness search needs the pre-move position back; rebuilding it
-        from FEN on a scratch state is simpler and safer than sharing the
-        worker's own GameState for a rare, review-only code path.
-
-        Parameters
-        ----------
-        move_index : int
-            Index of the move whose alternatives are being scored.
-        before : PositionEval
-            The stored evaluation of that position (provides the best move).
+        Rebuilds the position from FEN on a scratch state rather than sharing
+        the worker's own GameState — simpler and safer for a rare, review-only
+        path.
 
         Returns
         -------
         int
-            White-perspective score of the best *alternative* move.
+            White-perspective score of the best *alternative*.
         """
         with self._lock:
             replay = self._moves[:move_index]

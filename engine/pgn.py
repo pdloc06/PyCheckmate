@@ -1,25 +1,24 @@
 """
-PGN and SAN import utilities for the game-review feature.
+PGN and SAN import, for the game-review feature.
 
-A PGN (Portable Game Notation) file has two parts: a header of `[Tag "Value"]`
-pairs, and the movetext — the moves in SAN (Standard Algebraic Notation, the
-human-readable "Nf3"/"exd5" format), possibly decorated with move numbers,
-`{comments}`, `(variations)`, `$n` evaluation glyphs, and a game result.
+A PGN file is a header of `[Tag "Value"]` pairs plus movetext: moves in SAN
+("Nf3", "exd5"), decorated with move numbers, `{comments}`, `(variations)`,
+`$n` glyphs and a result.
 
-This module strips all the decoration down to the mainline SAN tokens and
-resolves each token against the engine's own legal-move generator: instead of
-re-implementing chess rules, a SAN string is simply matched against the Move
-objects `generate_legal(GameState)` already produces. That guarantees every
-accepted move is legal, and any ambiguity in the PGN is detected for free.
+This module strips the decoration to mainline SAN tokens and resolves each one
+against the engine's own move generator — a SAN string is *matched* against the
+`Move` objects `generate_legal()` already produces rather than re-implementing
+the rules. Every accepted move is legal by construction, and ambiguity is
+detected for free.
 
-Like the rest of `engine/`, this module is pure stdlib.
+Pure stdlib, like the rest of `engine/`.
 """
 import re
 
 from engine.board import GameState, INT_TO_CODE, Move
 from engine.movegen import generate_legal
 
-# One `[Tag "Value"]` header pair, e.g. [Event "Casual game"]
+# One `[Tag "Value"]` header pair
 _TAG_RE = re.compile(r'^\s*\[(\w+)\s+"(.*)"\]\s*$')
 # `{...}` comments may span lines, hence DOTALL
 _COMMENT_RE = re.compile(r'\{.*?\}', re.DOTALL)
@@ -30,9 +29,8 @@ _MOVE_NUMBER_RE = re.compile(r'\d+\.(?:\.\.)?')
 # Game-result markers that terminate the movetext
 _RESULTS = frozenset({'1-0', '0-1', '1/2-1/2', '*'})
 
-# The shape of one (non-castling) SAN token, after check/annotation suffixes
-# are stripped: optional piece letter, optional disambiguation file/rank,
-# optional capture 'x', destination square, optional promotion piece.
+# A non-castling SAN token, suffixes already stripped: optional piece letter,
+# optional file/rank disambiguation, optional 'x', destination, promotion.
 _SAN_RE = re.compile(r'^([KQRBN])?([a-h])?([1-8])?(x)?([a-h][1-8])(?:=?([QRBN]))?$')
 
 
@@ -42,21 +40,11 @@ class PgnError(ValueError):
 
 def looks_like_fen(text: str) -> bool:
     """
-    Guess whether an imported string is a FEN rather than a PGN.
+    Is this imported string a FEN rather than a PGN?
 
-    A FEN is a single line whose first field packs the eight board ranks
-    separated by seven '/' characters — nothing in PGN movetext looks like
-    that, so the check is a reliable discriminator for the import screen.
-
-    Parameters
-    ----------
-    text : str
-        The raw user-supplied string.
-
-    Returns
-    -------
-    bool
-        True when the text should be parsed as a FEN.
+    A FEN is one line whose first field packs eight ranks separated by seven
+    '/' characters. Nothing in movetext looks like that, so it is a reliable
+    discriminator for the import screen.
     """
     stripped = text.strip()
     if '\n' in stripped:
@@ -67,18 +55,18 @@ def looks_like_fen(text: str) -> bool:
 
 def parse_pgn(text: str) -> tuple[str | None, list[str]]:
     """
-    Split a PGN string into its optional FEN header and mainline SAN tokens.
+    Split a PGN into its optional FEN header and mainline SAN tokens.
 
     Parameters
     ----------
     text : str
-        The full PGN text (headers optional; bare movetext is accepted).
+        Full PGN; headers are optional and bare movetext is accepted.
 
     Returns
     -------
     tuple of (str or None, list of str)
-        The starting FEN from a `[FEN "..."]` header (None means the standard
-        start position) and the SAN move tokens of the mainline, in order.
+        The `[FEN "..."]` start position (None means the standard one) and the
+        mainline SAN tokens in order.
     """
     headers: dict[str, str] = {}
     movetext_lines: list[str] = []
@@ -86,7 +74,7 @@ def parse_pgn(text: str) -> tuple[str | None, list[str]]:
         tag = _TAG_RE.match(line)
         if tag:
             headers[tag.group(1)] = tag.group(2)
-        elif not line.lstrip().startswith('%'):  # '%' lines are PGN escapes
+        elif not line.lstrip().startswith('%'):  # PGN escape lines
             movetext_lines.append(line)
 
     movetext = ' '.join(movetext_lines)
@@ -103,7 +91,7 @@ def parse_pgn(text: str) -> tuple[str | None, list[str]]:
 
 
 def _strip_variations(text: str) -> str:
-    """Remove `(...)` variation blocks, which may nest, from movetext."""
+    """Strip `(...)` variation blocks, which may nest."""
     kept: list[str] = []
     depth = 0
     for char in text:
@@ -118,32 +106,26 @@ def _strip_variations(text: str) -> str:
 
 def san_to_move(gs: GameState, san: str, valid_moves: list[Move] | None = None) -> Move:
     """
-    Resolve one SAN token against the legal moves of the current position.
+    Resolve one SAN token against the position's legal moves.
 
     Parameters
     ----------
     gs : GameState
         The position the move is played in.
     san : str
-        The SAN token, e.g. 'Nf3', 'exd5', 'O-O', 'e8=Q+', 'Rad1'.
+        A token like 'Nf3', 'exd5', 'O-O', 'e8=Q+', 'Rad1'.
     valid_moves : list of Move, optional
-        Pre-generated legal moves for the position (avoids regenerating them
-        when the caller already has the list).
-
-    Returns
-    -------
-    Move
-        The unique legal move the token describes.
+        Pre-generated legal moves, when the caller already has them.
 
     Raises
     ------
     PgnError
-        If the token is unreadable, matches no legal move, or is ambiguous.
+        Unreadable, illegal, or ambiguous token.
     """
     if valid_moves is None:
         valid_moves = generate_legal(gs)
 
-    # Trailing check/mate marks and annotation glyphs carry no move identity
+    # Check, mate and annotation marks carry no move identity
     token = san.strip()
     while token and token[-1] in '+#!?':
         token = token[:-1]
@@ -171,8 +153,8 @@ def san_to_move(gs: GameState, san: str, valid_moves: list[Move] | None = None) 
                 continue
             if rank_hint and Move.ROWS_TO_RANKS[move.start_row] != rank_hint:
                 continue
-            # Promotions generate one Move per piece choice, so the promotion
-            # letter is part of the move's identity, not an afterthought
+            # One Move per promotion choice, so the letter is part of the
+            # move's identity
             if move.is_pawn_promotion != bool(promo):
                 continue
             if promo and move.promotion_piece != promo:
@@ -190,26 +172,16 @@ def game_from_pgn(text: str) -> GameState:
     """
     Replay a PGN's mainline into a fresh GameState.
 
-    The returned state has every move applied through `make_move()`, so its
-    `move_log` carries full notation metadata (disambiguation, check marks)
-    exactly as if the game had been played through the UI.
-
-    Parameters
-    ----------
-    text : str
-        The full PGN text.
-
-    Returns
-    -------
-    GameState
-        The state after the final mainline move, with a complete move log.
+    Every move goes through `make_move()`, so the `move_log` carries full
+    notation metadata — disambiguation, check marks — exactly as if the game
+    had been played in the UI.
 
     Raises
     ------
     PgnError
-        If any movetext token cannot be resolved to a legal move.
+        A token that resolves to no legal move.
     ValueError
-        If a `[FEN "..."]` header holds an invalid FEN.
+        An invalid `[FEN "..."]` header.
     """
     start_fen, tokens = parse_pgn(text)
     gs = GameState.from_fen(start_fen) if start_fen else GameState()
@@ -220,8 +192,8 @@ def game_from_pgn(text: str) -> GameState:
         move = san_to_move(gs, token, generate_legal(gs))
         gs.make_move(move)
 
-    # Refresh terminal flags and stamp '#' on a mating final move, mirroring
-    # what the game loop does after each move
+    # Refresh the terminal flags and stamp '#' on a mating final move, as the
+    # game loop does after each move
     generate_legal(gs)
     if gs.is_checkmate and gs.move_log:
         gs.move_log[-1].is_checkmate = True

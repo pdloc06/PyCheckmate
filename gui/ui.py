@@ -1,9 +1,6 @@
 """
-Handles overlays, UI panels, move logs, and game over states.
-
-This module is responsible for rendering all non-board graphical interfaces,
-including the main menu, the player info bars, the move history panel,
-control buttons, the pawn promotion menu, and endgame badges.
+Everything drawn that is not the board itself: the menus, the player bars,
+the move log, the control buttons, the promotion menu, and endgame badges.
 """
 import functools
 
@@ -12,12 +9,11 @@ import config
 from engine.board import BP, EMPTY, GameState, INT_TO_CODE, Move
 from gui import graphics
 
-# Layout constants shared by draw_move_log and get_move_log_click_index so the
-# rendering and the click hit-testing can never drift apart
+# Shared by draw_move_log and get_move_log_click_index, so rendering and click
+# hit-testing cannot drift apart
 LOG_TOP_PADDING = 5
 LOG_LINE_SPACING = 6
-# Safe space reserved for the control buttons: taller once the game is over,
-# because that is when the "Review Game" button joins the panel
+# Space reserved for the control buttons; taller once "Review Game" joins them
 LOG_RESERVED_BOTTOM = 160
 LOG_RESERVED_BOTTOM_REVIEW = 200
 
@@ -26,15 +22,14 @@ def _log_reserved_bottom(show_review: bool) -> int:
     """Pick the button-area height for the current game phase."""
     return LOG_RESERVED_BOTTOM_REVIEW if show_review else LOG_RESERVED_BOTTOM
 
-# Standard chess point values (not the engine's centipawn tuning weights in
-# PIECE_VALUES) used only to size the "+N" material lead badge
+# Standard point values, not the engine's centipawns: only for the "+N" badge
 POINT_VALUES: dict[str, int] = {'Q': 9, 'R': 5, 'B': 3, 'N': 3, 'P': 1}
 STARTING_PIECE_COUNTS: dict[str, int] = {'P': 8, 'N': 2, 'B': 2, 'R': 2, 'Q': 1}
 
-CLOCK_LOW_SECONDS = 20  # Below this, the ticking clock turns red
+CLOCK_LOW_SECONDS = 20  # below this the ticking clock turns red
 
-# Returned by the time-control menu instead of a mode name when the player
-# clicks "Back", distinguishing "go to the previous menu" from "quit" (None)
+# Returned instead of a mode name when the player clicks Back, so the caller
+# can tell "previous menu" from "quit" (None)
 BACK_SENTINEL = '__back__'
 
 
@@ -54,26 +49,20 @@ def draw_button(
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface.
     rect : pg.Rect
-        The button's bounding rectangle.
+        The button's bounds.
     label : str or None
-        Text centered on the button; None draws only the chrome (used when
-        the caller renders custom content, like the piece-set preview).
+        Centered text; None draws only the chrome, for callers that render
+        their own content.
     font : pygame.font.Font
-        Font for the label.
     mouse_pos : tuple of int, optional
-        Current mouse position; when given, the button lightens on hover.
+        When given, the button lightens on hover.
     accent : bool, optional
-        True for the highlighted call-to-action style (green).
+        The green call-to-action style.
     border : bool, optional
-        True to outline the button (the menus do, the in-game panel doesn't).
+        Outline the button; the menus do, the in-game panel does not.
     radius : int, optional
-        Corner radius; menus use the default 8, panel buttons pass 5.
-
-    Returns
-    -------
-    None
+        Corner radius: 8 in menus, 5 in the panel.
     """
     hovered = mouse_pos is not None and rect.collidepoint(mouse_pos)
     if accent:
@@ -90,34 +79,26 @@ def draw_button(
 
 def compute_captured_material(board: list[list[int]]) -> tuple[dict[str, list[str]], int]:
     """
-    Work out which pieces each side has captured and who is ahead on points.
+    What each side has captured, and who leads on points.
 
-    A piece type is "missing" from one color's set relative to the standard
-    starting count exactly when the other color has captured one — comparing
-    on-board counts avoids needing a separate capture log. Promotions are a
-    minor wrinkle (a promoted queen can push a color's queen count above the
-    start value); it's clamped at zero and reads as a harmless approximation
-    rather than a phantom capture.
-
-    Parameters
-    ----------
-    board : list of list of str
-        The 2D board array populated with piece strings.
+    A piece is missing from one colour's set exactly when the other captured
+    it, so counting the board avoids keeping a capture log. Promotions can
+    push a count above its starting value; that is clamped at zero, which
+    reads as a harmless approximation rather than a phantom capture.
 
     Returns
     -------
     tuple
-        A tuple of (captured, material_diff): `captured` maps 'w'/'b' to the
-        list of opponent piece-type letters that color has captured (most
-        valuable first); `material_diff` is White's points minus Black's
-        (positive favors White).
+        `(captured, material_diff)`. `captured` maps 'w'/'b' to the opponent
+        piece letters that colour took, most valuable first; `material_diff`
+        is White's points minus Black's.
     """
     on_board = {'w': dict.fromkeys(STARTING_PIECE_COUNTS, 0), 'b': dict.fromkeys(STARTING_PIECE_COUNTS, 0)}
     for row in board:
         for piece in row:
             if piece == EMPTY:
                 continue
-            # config-facing counts are keyed by the two-char code letters
+            # counts are keyed by the two-char code letters
             code = INT_TO_CODE[piece]
             color, kind = code[0], code[1]
             if kind in on_board[color]:
@@ -137,19 +118,7 @@ def compute_captured_material(board: list[list[int]]) -> tuple[dict[str, list[st
 
 
 def format_clock(seconds: float) -> str:
-    """
-    Format a remaining-time value in seconds as an "M:SS" clock string.
-
-    Parameters
-    ----------
-    seconds : float
-        Remaining time in seconds (never displayed as negative).
-
-    Returns
-    -------
-    str
-        The clock text, e.g. "9:07".
-    """
+    """Seconds -> "M:SS", never negative."""
     total_seconds = max(0, int(seconds))
     minutes, secs = divmod(total_seconds, 60)
     return f"{minutes}:{secs:02d}"
@@ -159,27 +128,26 @@ def get_control_button_rects(
     show_review: bool = False,
 ) -> tuple[pg.Rect, pg.Rect, pg.Rect, pg.Rect, pg.Rect, pg.Rect]:
     """
-    Calculate and return the bounding rectangles for all UI control buttons.
+    Bounding rects for the panel's control buttons.
 
     Parameters
     ----------
     show_review : bool, optional
-        True once the game has ended: the "Review Game" button appears and
-        the other buttons shift up to make room. While the game is running
-        the review rect is placed off-screen so it can never be clicked.
+        Once the game has ended, "Review Game" appears and the rest shift up.
+        While it is running, the review rect sits off-screen so it can never
+        be clicked.
 
     Returns
     -------
     tuple
-        A tuple of six pygame.Rect objects:
-        (menu_btn, review_btn, prev_btn, next_btn, restart_btn, flip_btn).
+        (menu, review, prev, next, restart, flip).
     """
     if show_review:
         menu_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 160, config.MOVE_LOG_PANEL_WIDTH - 20, 30)
         review_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 120, config.MOVE_LOG_PANEL_WIDTH - 20, 30)
     else:
         menu_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 120, config.MOVE_LOG_PANEL_WIDTH - 20, 30)
-        review_btn = pg.Rect(-100, -100, 0, 0)  # Hidden: never drawn or hit
+        review_btn = pg.Rect(-100, -100, 0, 0)  # hidden: never drawn or hit
     prev_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 80, (config.MOVE_LOG_PANEL_WIDTH - 30) // 2, 30)
     next_btn = pg.Rect(config.BOARD_WIDTH + 20 + prev_btn.width, config.HEIGHT - 80, prev_btn.width, 30)
     restart_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 40, config.MOVE_LOG_PANEL_WIDTH - 70, 30)
@@ -188,23 +156,17 @@ def get_control_button_rects(
     return menu_btn, review_btn, prev_btn, next_btn, restart_btn, flip_btn
 
 
-# Extra vertical space between the two "play" buttons and the Game Analysis
-# button, so the tools section reads as separate from the game modes
+# Space between the play buttons and Game Analysis, so the tools read as a
+# separate section
 MENU_SECTION_GAP = 34
 
 
 def get_menu_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect]:
     """
-    Calculate the bounding rectangles for the main menu mode buttons.
+    Rects for the main menu buttons: (vs_ai, two_players, analysis).
 
-    The two play buttons form one group; the Game Analysis button sits a
-    section gap below them (with a divider drawn in between).
-
-    Returns
-    -------
-    tuple
-        A tuple of three pygame.Rect objects:
-        (vs_ai_btn, two_players_btn, analysis_btn).
+    The two play buttons form one group; Game Analysis sits a section gap
+    below them, with a divider between.
     """
     btn_width, btn_height, gap = 280, 52, 18
     center_x = config.WIDTH // 2
@@ -223,34 +185,25 @@ def get_menu_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect]:
 
 
 def get_piece_set_button_rect() -> pg.Rect:
-    """
-    Calculate the bounding rectangle for the piece-set selector button.
-
-    Returns
-    -------
-    pg.Rect
-        The button's rect, centered near the bottom of the main menu.
-    """
+    """Rect for the piece-set selector, centered near the menu's bottom."""
     rect = pg.Rect(0, 0, 240, 40)
     rect.centerx = config.WIDTH // 2
     rect.bottom = config.HEIGHT - 24
     return rect
 
 
-# Top of the button list, left fixed (rather than vertically centered on the
-# full window) so it always clears the title/subtitle header above it
+# Fixed rather than vertically centered, so the list always clears the header
 TIME_CONTROL_LIST_TOP = 190
 
 
 def get_time_control_button_rects() -> list[tuple[pg.Rect, str]]:
     """
-    Calculate the bounding rectangles for the time-control menu buttons.
+    Rects for the time-control menu.
 
     Returns
     -------
     list of tuple
-        One (pg.Rect, mode_name) pair per entry in `config.GAME_MODES`, in
-        the same order, stacked vertically below the menu header.
+        One `(rect, mode_name)` per entry in `config.GAME_MODES`, in order.
     """
     btn_width, btn_height, gap = 280, 48, 14
     center_x = config.WIDTH // 2
@@ -266,14 +219,7 @@ def get_time_control_button_rects() -> list[tuple[pg.Rect, str]]:
 
 
 def get_back_button_rect() -> pg.Rect:
-    """
-    Calculate the bounding rectangle for the time-control menu's Back button.
-
-    Returns
-    -------
-    pg.Rect
-        The button's rect, anchored to the top-left corner of the window.
-    """
+    """Rect for the Back button, anchored top-left."""
     return pg.Rect(20, 20, 90, 34)
 
 
@@ -283,24 +229,7 @@ def draw_time_control_menu(
     button_font: pg.font.Font,
     mouse_pos: tuple[int, int]
 ) -> None:
-    """
-    Draw the menu where the player picks a time control (or no clock at all).
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    title_font : pygame.font.Font
-        Large font used for the game title.
-    button_font : pygame.font.Font
-        Font used for the button labels and the subtitle.
-    mouse_pos : tuple of int
-        Current mouse position, used for button hover feedback.
-
-    Returns
-    -------
-    None
-    """
+    """Draw the menu where the player picks a time control, or no clock."""
     screen.fill(config.THEME['panel_bg'])
 
     draw_button(screen, get_back_button_rect(), '< Back', button_font, mouse_pos, border=True)
@@ -323,27 +252,10 @@ def draw_main_menu(
     button_font: pg.font.Font,
     mouse_pos: tuple[int, int]
 ) -> None:
-    """
-    Draw the start menu where the player chooses the opponent type.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    title_font : pygame.font.Font
-        Large font used for the game title.
-    button_font : pygame.font.Font
-        Font used for the button labels and the subtitle.
-    mouse_pos : tuple of int
-        Current mouse position, used for button hover feedback.
-
-    Returns
-    -------
-    None
-    """
+    """Draw the start menu: opponent choice, analysis, and the piece set."""
     screen.fill(config.THEME['panel_bg'])
 
-    # Title and subtitle block
+    # Title and subtitle
     title_surf = title_font.render('PyCheckmate', True, config.THEME['text'])
     screen.blit(title_surf, title_surf.get_rect(center=(config.WIDTH // 2, config.HEIGHT // 3 - 40)))
 
@@ -352,7 +264,7 @@ def draw_main_menu(
 
     vs_ai_btn, two_players_btn, analysis_btn = get_menu_button_rects()
 
-    # Divider between the play buttons and the analysis tool below them
+    # Divider between the play buttons and the analysis tool
     divider_y = (two_players_btn.bottom + analysis_btn.top) // 2
     pg.draw.line(
         screen, config.THEME['border'],
@@ -367,8 +279,7 @@ def draw_main_menu(
     for rect, label in buttons:
         draw_button(screen, rect, label, button_font, mouse_pos, border=True)
 
-    # Piece-set selector: cycles through the sets found under pieces/, with
-    # a live knight preview of the current set
+    # Piece-set selector: cycles the sets under pieces/, with a knight preview
     piece_btn = get_piece_set_button_rect()
     draw_button(screen, piece_btn, None, button_font, mouse_pos, border=True)
 
@@ -397,36 +308,25 @@ def draw_player_bars(
     clocks: dict[str, float] | None = None
 ) -> None:
     """
-    Draw the top and bottom player info bars framing the board.
+    Draw the player bars framing the board.
 
-    Player 1 is always the bottom bar and always plays the color shown at the
-    bottom of the board (White normally, Black when the board is flipped).
-    The opponent occupies the top bar and is labelled "Computer" in AI mode.
-    Each bar also shows that player's captured-material row (opponent piece
-    icons, plus a "+N" badge for whoever is ahead on points) and, when a time
-    control is active, a clock box in place of the old "to move" status text.
+    Player 1 is always the bottom bar and always plays the colour shown at the
+    bottom of the board. Each bar carries that player's captured material, a
+    "+N" badge for whoever leads, and either a clock or a "to move" status.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface.
     gs : GameState
-        The current game state (used for the turn indicator and material).
+        For the turn indicator and the material count.
     font : pygame.font.Font
-        Font for player names, the material badge, and clock text.
     board_flipped : bool
-        Flag indicating whether the board perspective is currently flipped.
     vs_ai : bool
-        True when the opponent is the AI move finder.
+        Labels the top bar "Computer".
     ai_thinking : bool
-        True while the AI search is running (shows a "thinking..." status).
+        Shows a "thinking..." status.
     clocks : dict of str to float, optional
-        Remaining seconds keyed by 'w'/'b', or None when playing untimed. When
-        given, each bar shows a clock box instead of the "to move" text.
-
-    Returns
-    -------
-    None
+        Remaining seconds by 'w'/'b'; None when untimed.
     """
     player_one_color = 'b' if board_flipped else 'w'
     player_two_color = 'w' if board_flipped else 'b'
@@ -446,7 +346,7 @@ def draw_player_bars(
         bar_color = config.THEME['bar_active'] if is_active else config.THEME['bar_bg']
         pg.draw.rect(screen, bar_color, rect)
 
-        # Color swatch indicating which pieces this player commands
+        # Which colour this player commands
         swatch = pg.Rect(rect.x + 12, rect.y + (rect.height - 18) // 2, 18, 18)
         pg.draw.rect(screen, pg.Color('white') if color == 'w' else pg.Color('black'), swatch, border_radius=4)
         pg.draw.rect(screen, config.THEME['border'], swatch, 1, border_radius=4)
@@ -454,8 +354,7 @@ def draw_player_bars(
         name_surf = font.render(name, True, config.THEME['text'] if is_active else config.THEME['text_dim'])
         screen.blit(name_surf, (swatch.right + 10, rect.centery - name_surf.get_height() // 2))
 
-        # Material row: icons of the opponent pieces this player has
-        # captured, in the opponent's color, followed by the point lead
+        # Captured pieces, in the opponent's colour, then the point lead
         opponent_color = 'b' if color == 'w' else 'w'
         icon_x = swatch.right + 10 + name_surf.get_width() + 14
         icon_size = config.CAPTURED_ICON_SIZE
@@ -469,8 +368,7 @@ def draw_player_bars(
             lead_surf = font.render(f"+{abs(material_diff)}", True, config.THEME['accent'])
             screen.blit(lead_surf, (icon_x + 4, rect.centery - lead_surf.get_height() // 2))
 
-        # Right-aligned: a live clock box when timed, otherwise the old
-        # turn/thinking status text
+        # Right-aligned: a clock when timed, otherwise the turn status
         if clocks is not None:
             remaining = clocks[color]
             is_low = remaining <= CLOCK_LOW_SECONDS
@@ -495,20 +393,7 @@ def draw_player_bars(
 
 
 def time_forfeit_banner(screen: pg.Surface, flag_fallen_color: str) -> None:
-    """
-    Render a centered banner announcing that a player's clock has run out.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    flag_fallen_color : str
-        The color ('w' or 'b') whose clock reached zero.
-
-    Returns
-    -------
-    None
-    """
+    """Banner announcing that `flag_fallen_color`'s clock reached zero."""
     loser = 'White' if flag_fallen_color == 'w' else 'Black'
     winner = 'Black' if flag_fallen_color == 'w' else 'White'
     center_x = config.BOARD_WIDTH // 2
@@ -524,27 +409,19 @@ def draw_move_log(
     show_review: bool = False,
 ) -> None:
     """
-    Draw the move log interface containing notation history and system controls.
+    Draw the notation history panel and the control buttons.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface.
     gs : GameState
-        The current game state instance containing the move history.
+        Supplies the move log.
     font : pygame.font.Font
-        The font object utilized for rendering the log text.
     forced_result : str, optional
-        Pre-computed result string ("1-0"/"0-1") to show instead of checking
-        `gs.is_checkmate`/`gs.is_stalemate`, used when the game ends on a
-        clock flag rather than a rules-driven end state.
+        A result string to show instead of reading the game state, for a game
+        that ended on the clock rather than by the rules.
     show_review : bool, optional
-        True once the game has ended, adding the "Review Game" button to the
-        control area (mirrors `get_control_button_rects`).
-
-    Returns
-    -------
-    None
+        Adds the "Review Game" button; must match `get_control_button_rects`.
     """
     panel_rect = pg.Rect(config.BOARD_WIDTH, 0, config.MOVE_LOG_PANEL_WIDTH, config.MOVE_LOG_PANEL_HEIGHT)
     pg.draw.rect(screen, config.THEME['panel_bg'], panel_rect)
@@ -559,50 +436,48 @@ def draw_move_log(
     text_y = LOG_TOP_PADDING
     item_height = font.get_height() + LOG_LINE_SPACING
 
-    # Calculate maximum visible lines, leaving safe space for buttons
+    # How many lines fit above the button area
     max_lines = (config.MOVE_LOG_PANEL_HEIGHT - _log_reserved_bottom(show_review)) // item_height
     start_line = max(0, len(move_texts) - max_lines)
 
-    # Get the index of the currently active half-move
+    # The active half-move
     current_move_index = len(gs.move_log) - 1
 
-    # Only draw the lines that fit within the visible window
+    # Draw only the visible window
     for i in range(start_line, start_line + max_lines):
         if i >= len(move_texts): break
         num_str, w_move, b_move = move_texts[i]
 
-        # Draw alternating row background colors (Zebra striping)
+        # Zebra striping
         row_color = config.THEME['panel_row'] if i % 2 == 0 else config.THEME['panel_bg']
         row_rect = pg.Rect(config.BOARD_WIDTH, text_y, config.MOVE_LOG_PANEL_WIDTH, item_height)
         pg.draw.rect(screen, row_color, row_rect)
 
-        # Define specific x-coordinates for alignment
+        # Column positions
         num_x, w_x, b_x = config.BOARD_WIDTH + 15, config.BOARD_WIDTH + 65, config.BOARD_WIDTH + 155
 
-        # Vertical offset to center text perfectly within the row's height
+        # Center the text in the row
         text_offset_y = text_y + (LOG_LINE_SPACING // 2)
 
         num_surface = font.render(num_str, True, config.THEME['text_muted'])
         screen.blit(num_surface, (num_x, text_offset_y))
 
-        # Draw White's move notation
+        # White's move
         is_w_selected = (i * 2 == current_move_index)
         if is_w_selected:
-            # Draw the selection box for the active move
             w_bg_rect = pg.Rect(w_x - 5, text_y, 80, item_height)
             pg.draw.rect(screen, config.THEME['panel_select'], w_bg_rect, border_radius=5)
             w_color = config.THEME['text']
         else:
-            w_color = config.THEME['text_dim']  # Dimmer text for inactive moves
+            w_color = config.THEME['text_dim']
 
         w_surface = font.render(w_move, True, w_color)
         screen.blit(w_surface, (w_x, text_offset_y))
 
-        # Draw Black's move notation
+        # Black's move
         if b_move:
             is_b_selected = (i * 2 + 1 == current_move_index)
             if is_b_selected:
-                # Draw the selection box for the active move
                 b_bg_rect = pg.Rect(b_x - 5, text_y, 80, item_height)
                 pg.draw.rect(screen, config.THEME['panel_select'], b_bg_rect, border_radius=5)
                 b_color = config.THEME['text']
@@ -614,7 +489,7 @@ def draw_move_log(
 
         text_y += item_height
 
-    # Rendering match end states (Checkmate/Stalemate/clock flag)
+    # Result line: checkmate, stalemate, or a clock flag
     if forced_result is not None:
         end_surface = font.render(forced_result, True, config.THEME['text_muted'])
         screen.blit(end_surface, (config.BOARD_WIDTH + 15, text_y))
@@ -626,7 +501,7 @@ def draw_move_log(
         end_surface = font.render(end_text, True, config.THEME['text_muted'])
         screen.blit(end_surface, (config.BOARD_WIDTH + 15, text_y))
 
-    # Control buttons layout ("Review Game" only exists once the game ended)
+    # Control buttons; "Review Game" only exists once the game has ended
     menu_btn, review_btn, prev_btn, next_btn, restart_btn, flip_btn = \
         get_control_button_rects(show_review)
 
@@ -646,28 +521,26 @@ def get_move_log_click_index(
     show_review: bool = False,
 ) -> int | None:
     """
-    Map a click inside the move-log panel to a half-move index.
+    Map a click in the move-log panel to a half-move index.
 
-    Uses the exact same layout constants as `draw_move_log`, so a click on a
-    rendered notation line always resolves to that line's half-move.
+    Shares `draw_move_log`'s layout constants, so a click on a rendered line
+    always resolves to that line's half-move.
 
     Parameters
     ----------
     location : tuple of int
-        The (x, y) pixel coordinates of the click.
+        Click position in pixels.
     total_moves : int
-        The current number of half-moves in the game log.
+        Half-moves currently in the log.
     font : pygame.font.Font
-        The font used by the move log (determines line height).
+        Determines the line height.
     show_review : bool, optional
-        Whether the log is currently drawn with the post-game button layout
-        (must match the `draw_move_log` call).
+        Must match the `draw_move_log` call.
 
     Returns
     -------
     int or None
-        The 0-based half-move index the click points at, or None when the
-        click was outside the notation list area.
+        None when the click was outside the notation list.
     """
     reserved_bottom = _log_reserved_bottom(show_review)
     y_offset = location[1] - LOG_TOP_PADDING
@@ -678,8 +551,7 @@ def get_move_log_click_index(
     max_lines = (config.MOVE_LOG_PANEL_HEIGHT - reserved_bottom) // item_height
     start_line = max(0, ((total_moves + 1) // 2) - max_lines)
 
-    # Calculate target index including the scrolled offset; the right column
-    # (x beyond the White column area) selects Black's half-move
+    # Includes the scroll offset; the right column selects Black's half-move
     return (start_line + y_offset // item_height) * 2 + (
         0 if location[0] < config.BOARD_WIDTH + 120 else 1
     )
@@ -690,33 +562,23 @@ def get_promotion_menu_rects(
     board_flipped: bool
 ) -> tuple[pg.Rect, pg.Rect, list[tuple[pg.Rect, str]]]:
     """
-    Calculate and return the bounding rectangles for the promotion interface.
-
-    Parameters
-    ----------
-    move : Move
-        The pawn promotion move object containing coordinates.
-    board_flipped : bool
-        Flag indicating whether the board perspective is currently flipped.
+    Rects for the promotion menu.
 
     Returns
     -------
     tuple
-        A tuple containing:
-        - menu_bg_rect (pg.Rect): The bounding box for the entire menu.
-        - shadow_rect (pg.Rect): The offset bounding box for the drop shadow.
-        - rects (list of tuple): List mapping piece types/cancel option to their respective Rects.
+        `(menu_bg_rect, shadow_rect, rects)`, where `rects` pairs each rect
+        with its option: 'Q', 'N', 'R', 'B', or 'x' to cancel.
     """
-    # Flip the index plane if the board is flipped
+    # Work in drawn coordinates
     end_draw_row = (7 - move.end_row) if board_flipped else move.end_row
     draw_col = (7 - move.end_col) if board_flipped else move.end_col
 
-    # Direction dictates whether the menu spawns downwards (top of board) or upwards (bottom)
+    # Open downward from the top of the board, upward from the bottom
     direction = 1 if end_draw_row < 4 else -1
     rects = []
 
-    # Calculate piece bounding boxes (offset by the player bar and the
-    # board's left edge)
+    # The four piece choices
     menu_x = config.BOARD_LEFT + draw_col * config.SQ_SIZE
     for i, p in enumerate(['Q', 'N', 'R', 'B']):
         row = end_draw_row + i * direction
@@ -727,19 +589,19 @@ def get_promotion_menu_rects(
         )
         rects.append((rect, p))
 
-    # Calculate coordinates for the cancel 'x' button (Half size)
+    # The half-height cancel button
     x_height = config.SQ_SIZE // 2
     if direction == 1:
         x_y = config.BOARD_TOP + (end_draw_row + 4) * config.SQ_SIZE
         menu_y = config.BOARD_TOP + end_draw_row * config.SQ_SIZE
     else:
-        # If spawning upwards, 'x' sits directly above the top piece
+        # Opening upward puts 'x' above the top piece
         x_y = config.BOARD_TOP + (end_draw_row - 3) * config.SQ_SIZE - x_height
         menu_y = x_y
 
     rects.append((pg.Rect(menu_x, x_y, config.SQ_SIZE, x_height), 'x'))
 
-    # Background and shadow calculations
+    # Background and drop shadow
     menu_bg_rect = pg.Rect(menu_x, menu_y, config.SQ_SIZE, 4 * config.SQ_SIZE + x_height)
 
     shadow_offset = 6
@@ -756,46 +618,28 @@ def draw_promotion_menu(
     board_flipped: bool,
     font: pg.font.Font
 ) -> None:
-    """
-    Draw the pawn promotion piece selection menu over the board.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface to draw on.
-    move : Move
-        The move that triggered the pawn promotion.
-    board_flipped : bool
-        Flag indicating whether the board perspective is currently flipped.
-    font : pygame.font.Font
-        The font object used to render the 'x' cancel text.
-
-    Returns
-    -------
-    None
-    """
+    """Draw the promotion piece picker over the board."""
     color = 'w' if move.piece_moved < BP else 'b'
     menu_bg_rect, shadow_rect, menu_rects = get_promotion_menu_rects(move, board_flipped)
 
-    # Draw Drop Shadow (Fake blur using semi-transparent black surface)
+    # Drop shadow: a semi-transparent black rect, no real blur
     shadow_surface = pg.Surface((shadow_rect.width, shadow_rect.height), pg.SRCALPHA)
-    # Using pg.draw.rect to round the shadow (border_radius=5 sync with the background)
     pg.draw.rect(shadow_surface, (0, 0, 0, 80), shadow_surface.get_rect(), border_radius=10)
     screen.blit(shadow_surface, shadow_rect.topleft)
 
-    # Draw Menu Background (Matches the move log panel for consistency)
+    # Background, matching the move-log panel
     pg.draw.rect(screen, config.THEME['button'], menu_bg_rect, border_radius=10)
 
-    # Draw a thin subtle border around the entire menu for extra sharpness
+    # Thin border
     pg.draw.rect(screen, config.THEME['border'], menu_bg_rect, 1, border_radius=10)
 
-    # Calculate direction to draw the 'x' button separator line correctly
+    # Which side the separator line goes on
     direction = 1 if ((7 - move.end_row) if board_flipped else move.end_row) < 4 else -1
 
-    # Draw Pieces and Cancel Button
+    # The pieces and the cancel button
     for rect, option in menu_rects:
         if option == 'x':
-            # Draw a subtle separator line above or below the 'x' button based on direction
+            # Separator above or below the cancel button
             line_y = rect.top if direction == 1 else rect.bottom
             pg.draw.line(
                 screen, config.THEME['border'],
@@ -804,11 +648,11 @@ def draw_promotion_menu(
                 2
             )
 
-            # Render 'x' character in the center of its half-height rect
+            # 'x', centered in its half-height rect
             text = font.render('x', True, config.THEME['text_muted'])
             screen.blit(text, text.get_rect(center=rect.center))
         else:
-            # Draw the piece directly on the dark background
+            # The piece itself
             screen.blit(config.IMAGES[color + option], rect)
 
 def winning_animation(
@@ -817,31 +661,14 @@ def winning_animation(
     white_wins: bool,
     board_flipped: bool
 ) -> None:
-    """
-    Render visual indicators and badges when the game ends in checkmate.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    gs : GameState
-        The game state containing king location parameters.
-    white_wins : bool
-        Flag signifying whether white executes the winning attack.
-    board_flipped : bool
-        Flag indicating if the board view is swapped.
-
-    Returns
-    -------
-    None
-    """
+    """Tint both kings and badge them Winner and Checkmate."""
     win_loc = gs.white_king_location if white_wins else gs.black_king_location
     lose_loc = gs.black_king_location if white_wins else gs.white_king_location
 
     win_x, win_y = graphics.board_to_screen(win_loc[0], win_loc[1], board_flipped)
     lose_x, lose_y = graphics.board_to_screen(lose_loc[0], lose_loc[1], board_flipped)
 
-    # Draw colored overlays on kings
+    # Tint each king's square
     for pos, rgb in [((lose_x, lose_y), (255, 0, 0, 150)), ((win_x, win_y), (100, 200, 100, 150))]:
         surf = pg.Surface((config.SQ_SIZE, config.SQ_SIZE), pg.SRCALPHA)
         surf.fill(rgb)
@@ -851,22 +678,7 @@ def winning_animation(
     draw_badge(screen, "Checkmate", pg.Color('red'), pg.Color('white'), lose_x + config.SQ_SIZE, lose_y)
 
 def stalemate_animation(screen: pg.Surface, gs: GameState, board_flipped: bool) -> None:
-    """
-    Render visual indicators and badges when the game ends in a draw.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    gs : GameState
-        The game state tracking both kings.
-    board_flipped : bool
-        Flag dictating whether the board rendering is reversed.
-
-    Returns
-    -------
-    None
-    """
+    """Grey out both kings and badge them Draw."""
     gray_surface = pg.Surface((config.SQ_SIZE, config.SQ_SIZE), pg.SRCALPHA)
     gray_surface.fill((150, 150, 150, 150))
 
@@ -880,16 +692,9 @@ def _badge_font() -> pg.font.Font:
     """
     The badge font, loaded once.
 
-    Building it inside `draw_badge` would mean a `pg.font.SysFont` lookup and
-    face load on every call. The badges are drawn by the win, stalemate and
-    time-forfeit overlays, which run inside the main render loop for as long as
-    the end-of-game screen is up, so that would happen dozens of times a second
-    to draw a string that never changes.
-
-    Returns
-    -------
-    pg.font.Font
-        The cached font.
+    Building it inside `draw_badge` would repeat a `SysFont` lookup and face
+    load dozens of times a second, for as long as the end-of-game screen is
+    up, to draw a string that never changes.
     """
     return pg.font.SysFont('Helvetica', 14, bold=True)
 
@@ -903,26 +708,16 @@ def draw_badge(
     center_y: int
 ) -> None:
     """
-    Render a stylized text badge with rounded corners.
+    Draw a rounded text badge, clamped to stay on the board.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main rendering context.
     text : str
-        Text string to display within the badge boundaries.
-    bg_color : pygame.Color
-        Background color filling the badge rectangle.
-    text_color : pygame.Color
-        Foreground color applied to the text.
-    center_x : int
-        The intended horizontal center pixel coordinate.
-    center_y : int
-        The intended vertical center pixel coordinate.
-
-    Returns
-    -------
-    None
+        The badge text.
+    bg_color, text_color : pygame.Color
+    center_x, center_y : int
+        Where to center it, before clamping.
     """
     text_surface = _badge_font().render(text, True, text_color)
     text_rect = text_surface.get_rect()
@@ -931,7 +726,7 @@ def draw_badge(
     badge_rect = pg.Rect(0, 0, text_rect.width + padding_x, text_rect.height + padding_y)
     badge_rect.center = (center_x, center_y)
 
-    # Ensure badge does not render outside the board bounds
+    # Keep the badge on the board
     badge_rect.clamp_ip(
         pg.Rect(config.BOARD_LEFT, config.BOARD_TOP, config.BOARD_WIDTH, config.BOARD_HEIGHT)
     )

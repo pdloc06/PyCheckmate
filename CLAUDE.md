@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-PyCheckmate is a personal **learning project**: a Pygame chess game with a from-scratch AI engine, plus a UCI adapter that runs it as a Lichess bot (deployed; operations manual in `docs/LICHESS_BOT.md`). Because it's a learning project, existing explanatory comments must be kept, and new comments/docstrings should be written in the same educational style. All docstrings use **NumPy style** (Parameters/Returns sections).
+PyCheckmate is a personal **learning project**: a Pygame chess game with a from-scratch AI engine, plus a UCI adapter that runs it as a Lichess bot (deployed; operations manual in `docs/LICHESS_BOT.md`).
+
+**Comment style: concise and straight to the point.** Explanatory comments are kept — a non-obvious invariant, an optimization, a measured decision all still earn their "why" — but stated in as few words as will carry the fact. Cut war stories, dates and anecdotes. Docstrings are **NumPy style**: a one-line summary where that is the whole story, `Parameters`/`Returns` sections only where they add something the signature does not.
 
 ## Commands
 

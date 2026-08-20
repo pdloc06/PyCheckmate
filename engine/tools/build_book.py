@@ -1,35 +1,29 @@
 """
-Build an opening book for the engine from a PGN corpus.
+Build the engine's opening book from a PGN corpus.
 
-Without a book the engine has no opening theory at all: from the start
-position it simply searches, which is slow (the tree is at its widest) and
-blind (every strong opponent has *memorised* these positions, while the engine
-rederives them move by move). A book fixes both. For a known position it plays
-a move a corpus of strong games actually chose, instantly and soundly, and only
-starts searching once the game leaves the book.
+Without a book the engine has no theory at all: from the start position it
+searches, which is slow (the tree is at its widest) and blind (opponents have
+*memorised* these positions while the engine rederives them). A book plays a
+move strong games actually chose, instantly, and hands over to the search only
+once the game leaves known theory.
 
-This tool reads a PGN corpus, replays the first `MAX_PLIES` half-moves of each
-game, and tallies how often each move was played *from each position*. Positions
-are identified by their Zobrist key — the same 64-bit key the search already
-maintains — so the runtime lookup in `engine/uci.py` is a single dict probe on
-`gs.zobrist_key`. A move's tally becomes its weight: at runtime the pick is
-weighted at random among a position's book moves, which favours the mainline
-while varying the play enough that an opponent cannot trivially prepare for
-it.
+This replays the first `MAX_PLIES` half-moves of each game and tallies how
+often each move was played *from each position*. Positions are keyed by the
+same Zobrist key the search maintains, so the runtime lookup is one dict probe.
+A move's tally becomes its weight, and the runtime pick is weighted-random,
+which favours the mainline while varying enough that an opponent cannot
+trivially prepare.
 
 Two filters keep the book small and sound:
 
-- `MIN_POS` — a position is kept only if this many games reached it, so play is
-  never seeded from a line only one or two games ever tried.
-- `MIN_MOVE` — within a kept position, a move seen fewer times than this is
-  dropped as noise (a blunder, a transcription slip) rather than offered.
+- `MIN_POS`: keep a position only if this many games reached it, so play is
+  never seeded from a line one or two games tried.
+- `MIN_MOVE`: within a kept position, drop a move seen fewer times than this
+  as noise — a blunder, a transcription slip.
 
-The corpus is the Lichess Elite Database (games between 2400+ rated players),
-which is not committed — it is 100+ MB. If it is missing the tool prints the
-download line and exits. The *output* book is small enough to commit, so the
-engine ships self-contained.
-
-Runs under CPython or, much faster, PyPy:
+The corpus is the Lichess Elite Database (2400+ rated), not committed at 100+
+MB; the tool prints the download line if it is missing. The *output* is small
+enough to commit, so the engine ships with its book.
 
     PYTHONPATH=. uv run --no-project -p pypy3.11 python -m engine.tools.build_book
 """
@@ -51,32 +45,26 @@ DEFAULT_OUT = REPO_ROOT / 'books' / 'book.json'
 DATA_DIR = Path.home() / '.local' / 'share' / 'pycheckmate'
 DEFAULT_PGN = DATA_DIR / 'lichess_elite.zip'
 
-# How deep the book reaches. 16 plies = 8 full moves, enough to leave the
-# opening proper and hand the search a healthy, familiar middlegame.
+# 16 plies = 8 full moves: far enough to hand the search a familiar middlegame
 MAX_PLIES = 16
-# A position must be reached by this many games to be kept — drops one-off lines.
+# Games that must reach a position for it to be kept
 MIN_POS = 8
-# A move must be played this many times within a kept position to be offered.
+# Times a move must appear within a kept position to be offered
 MIN_MOVE = 2
 
 
 def iter_games(lines: Iterator[str]) -> Iterator[str]:
     """
-    Split a stream of PGN lines into individual games' text.
+    Split a stream of PGN lines into individual games.
 
-    A new game begins at an `[Event ...]` tag once we have already seen the
-    movetext of the previous one, which is the one boundary that survives the
-    blank-line inconsistencies real PGN dumps are full of.
-
-    Parameters
-    ----------
-    lines : iterator of str
-        Lines of the PGN corpus, in order (newlines already stripped).
+    A new game starts at an `[Event ...]` tag once the previous game's
+    movetext has been seen — the one boundary that survives the blank-line
+    inconsistencies real PGN dumps are full of.
 
     Yields
     ------
     str
-        One game's full text (headers plus movetext).
+        One game's text, headers and movetext.
     """
     buf: list[str] = []
     seen_moves = False
@@ -94,17 +82,12 @@ def iter_games(lines: Iterator[str]) -> Iterator[str]:
 
 def open_corpus(path: Path) -> Iterator[str]:
     """
-    Yield lines of a PGN corpus, reading a `.zip` member without unpacking it.
+    Yield the lines of a PGN corpus, reading a `.zip` member in place.
 
     Parameters
     ----------
     path : Path
-        A `.pgn` file, or a `.zip` whose first `.pgn` member is the corpus.
-
-    Yields
-    ------
-    str
-        Lines with trailing newlines stripped.
+        A `.pgn`, or a `.zip` whose first `.pgn` member is the corpus.
     """
     if path.suffix == '.zip':
         with zipfile.ZipFile(path) as zf:
@@ -122,22 +105,21 @@ def tally(path: Path, max_games: int) -> dict[int, Counter[str]]:
     """
     Tally the move each game played from each opening position.
 
-    Games starting from a non-standard position (a `[FEN ...]` header) are
-    skipped: the book only speaks for the standard start. A game whose SAN
-    fails to resolve (a corrupt token) contributes the plies parsed so far and
-    is then abandoned — one bad move should not discard a game's good opening.
+    Games from a non-standard position are skipped: the book only speaks for
+    the standard start. A game with a corrupt SAN token contributes the plies
+    parsed so far — one bad move should not discard a good opening.
 
     Parameters
     ----------
     path : Path
-        The PGN corpus (`.pgn` or `.zip`).
+        The corpus, `.pgn` or `.zip`.
     max_games : int
-        Stop after this many games; bounds the run on a huge corpus.
+        Bounds the run on a huge corpus.
 
     Returns
     -------
     dict of int to Counter
-        Zobrist key -> {uci move: times played} over the first `MAX_PLIES`.
+        Zobrist key -> {uci move: times played}, over the first `MAX_PLIES`.
     """
     counts: dict[int, Counter[str]] = defaultdict(Counter)
     games = 0
@@ -155,7 +137,7 @@ def tally(path: Path, max_games: int) -> dict[int, Counter[str]]:
             try:
                 move = san_to_move(gs, san)
             except PgnError:
-                break  # corrupt token: keep what we have, drop the rest
+                break  # corrupt token: keep what we have
             counts[gs.zobrist_key][move.get_uci_notation()] += 1
             gs.make_move(move, annotate=False)
     print(f'  read {games} games', flush=True)
@@ -164,19 +146,14 @@ def tally(path: Path, max_games: int) -> dict[int, Counter[str]]:
 
 def prune(counts: dict[int, Counter[str]]) -> dict[str, list[tuple[str, int]]]:
     """
-    Drop noise and rare lines, and format the book for JSON serialisation.
-
-    Parameters
-    ----------
-    counts : dict of int to Counter
-        Raw tallies from `tally`.
+    Drop rare lines and noise, and shape the book for JSON.
 
     Returns
     -------
     dict of str to list of (str, int)
-        Book keyed by the Zobrist key *as a string* (JSON object keys must be
-        strings; the loader parses them back to int), each value a list of
-        `(uci, weight)` pairs sorted most-played first.
+        Keyed by the Zobrist key *as a string*, since JSON keys must be —
+        the loader parses them back. Each value is `(uci, weight)` pairs,
+        most-played first.
     """
     book: dict[str, list[tuple[str, int]]] = {}
     for key, counter in counts.items():

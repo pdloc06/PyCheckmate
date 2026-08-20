@@ -13,30 +13,22 @@ Neither needs pygame, so the script runs on a bare interpreter.
 Why the benchmark takes this form
 ---------------------------------
 
-The natural way to judge an engine change is to play it against the previous
-version and measure Elo, and for changes that alter *what the engine plays*
-that remains the only honest test. But a match is a blunt instrument: 100
-games resolve nothing finer than about +/-70 Elo, and a night of them cannot
-separate a genuine 20-Elo gain from noise. `engine.tools.selfplay`'s ply cap
-compounds it, since a faster engine often has nowhere to spend the speed at
-all (see the DEPTH comment there), so speed work can measure as zero however
-much it helps.
+A match is the honest test for anything that changes *what the engine plays*,
+but it is blunt: 100 games resolve nothing finer than +/-70 Elo, so a night of
+them cannot separate a real 20-Elo gain from noise.
 
-This benchmark is the instrument for every change that is *meant to be
-score-neutral*: a faster evaluation, cheaper move generation, tighter pruning
-that provably cannot change a result. Two numbers matter:
+This is the instrument for changes meant to be *score-neutral* — a faster
+evaluation, cheaper generation, pruning that provably cannot change a result.
+Two numbers matter:
 
-- *nodes* — how many positions the search had to visit. Perfectly
-  deterministic: same position, same depth, same root order means the same
-  node count unless pruning or ordering genuinely changed. Immune to machine
-  load, so a 1% difference is real and readable in a single run.
-- *time* — wall clock, which is what actually buys depth online, but is noisy
-  and must never be read off a loaded machine.
+- *nodes*: positions visited. Perfectly deterministic given the same position,
+  depth and root order, so a 1% difference is real and readable in one run.
+- *time*: wall clock, what actually buys depth online, but noisy and never to
+  be read off a loaded machine.
 
 Together they separate the two ways a change can help: fewer nodes for the
-same answer (better pruning) versus the same nodes in less time (faster
-code). A change that cuts time while *raising* nodes is a JIT/cache effect
-worth a second look.
+same answer, or the same nodes in less time. Less time with *more* nodes is a
+JIT or cache effect worth a second look.
 """
 import sys
 import time
@@ -47,17 +39,15 @@ from engine.eval import _EVAL_CACHE
 from engine import search
 from engine.search import _root_rng, find_best_move
 
-# Root move order is shuffled per search (`_root_rng`) so that
-# self-play games vary. That shuffle also changes how much the search can
-# prune, so node counts are only reproducible once the order is pinned —
-# without this seed the whole point of the benchmark quietly evaporates.
+# The root shuffle also changes how much the search prunes, so node counts
+# only reproduce once it is pinned. Without this seed the benchmark quietly
+# stops meaning anything.
 RNG_SEED = 20240719
 
-# A spread of positions, not one: pruning and evaluation changes behave very
-# differently in a sharp opening (many pieces, deep tactics) than in an
-# endgame (few pieces, where the search runs far deeper for the same cost).
-# A change that helps one and hurts the other looks like nothing at all when
-# only a middlegame is measured.
+# A spread, not one position: pruning and evaluation behave very differently
+# in a sharp opening than in an endgame, where the search runs far deeper for
+# the same cost. A change that helps one and hurts the other reads as zero
+# when only a middlegame is measured.
 BENCH_POSITIONS: tuple[tuple[str, str], ...] = (
     ('opening', 'r1bqkb1r/pp2pppp/2np1n2/2p5/2B1P3/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 0 5'),
     ('middlegame', 'r2q1rk1/1p1n1ppp/p1pbpn2/8/2BP4/2N1PN2/PP3PPP/R1BQ1RK1 w - - 0 11'),
@@ -65,9 +55,8 @@ BENCH_POSITIONS: tuple[tuple[str, str], ...] = (
     ('endgame', '8/5pk1/6p1/8/8/1R6/5PPP/6K1 w - - 0 30'),
 )
 
-# Workloads are sized to run for several seconds: PyPy's JIT needs roughly
-# a second of hot execution before compiled code takes over, so very short
-# runs understate its speed (real searches run warm, like these do)
+# Sized to run several seconds: PyPy's JIT needs about a second of hot
+# execution before compiled code takes over, so short runs understate it.
 SEARCH_DEPTH = 6
 PERFT_DEPTH = 5  # 4,865,609 nodes from the starting position
 
@@ -88,40 +77,32 @@ def bench_search(depth: int = SEARCH_DEPTH) -> tuple[int, float]:
     """
     Search every benchmark position to a fixed depth.
 
-    Each position starts from a cold evaluation cache and its own
-    transposition table, so no position's result depends on the ones before
-    it and the totals stay comparable between runs.
-
-    Parameters
-    ----------
-    depth : int, optional
-        Fixed search depth for every position. Default is SEARCH_DEPTH.
+    Each starts from a cold eval cache and its own transposition table, so no
+    position depends on the ones before it and the totals compare across runs.
 
     Returns
     -------
     tuple of (int, float)
-        Total nodes visited and total elapsed seconds across all positions.
+        Total nodes and total seconds.
     """
     total_nodes = 0
     total_time = 0.0
 
     print(f'{"position":14} {"nodes":>12} {"time":>9} {"nodes/s":>12}')
     for name, fen in BENCH_POSITIONS:
-        # Pin the root shuffle and clear the eval cache so this position's
-        # numbers depend only on the engine, not on the run order.
+        # Pin the shuffle and clear the cache, so the numbers depend on the
+        # engine and not on the run order
         _root_rng.seed(RNG_SEED)
         _EVAL_CACHE.clear()
 
         gs = GameState.from_fen(fen)
         start = time.perf_counter()
-        # A generous time limit so the target depth always completes: a
-        # search cut short by the clock reports whatever it reached, which
-        # is not comparable across interpreters or between versions.
+        # Generous limit so the depth always completes: a search cut short
+        # reports whatever it reached, which compares to nothing.
         find_best_move(gs, max_depth=depth, time_limit=600.0)
         elapsed = time.perf_counter() - start
         # Module attribute, not a from-import: `search` rebinds this after
-        # every search, so a bound copy would stay frozen at its import-time
-        # value and this whole instrument would silently report zero.
+        # every search, so a bound copy would stay frozen at zero.
         nodes = search.last_search_nodes
 
         total_nodes += nodes
@@ -139,7 +120,7 @@ def main() -> None:
     version = '.'.join(str(part) for part in sys.version_info[:3])
     print(f'Interpreter: {impl} {version}')
 
-    # --- Perft: raw move generation + make/unmake throughput ---
+    # Perft: move generation and make/unmake throughput
     gs = GameState()
     start = time.perf_counter()
     nodes = perft(gs, PERFT_DEPTH)
@@ -147,7 +128,7 @@ def main() -> None:
     print(f'perft({PERFT_DEPTH}): {nodes:,} nodes in {elapsed:.2f}s '
           f'({nodes / elapsed:,.0f} nodes/s)\n')
 
-    # --- Search: the full AI stack at a fixed depth ---
+    # Search: the whole AI stack at a fixed depth
     print(f'search to depth {SEARCH_DEPTH} (seed {RNG_SEED}):')
     bench_search()
 

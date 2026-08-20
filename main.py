@@ -1,15 +1,12 @@
 """
-Main driver for the chess program.
+Main driver: the event loops that drive every screen.
 
-This module handles user input (mouse clicks and keyboard events) and
-displays the current GameState object using pygame. It manages the start
-menu (choosing a Human or Computer opponent, then a time control), the game
-loop, the turn mechanism, the per-player chess clocks, graphics rendering,
-move animations, board flipping, and pawn promotion logic.
+Handles input and rendering for the menus, the game itself, and the review —
+turn order, the chess clocks, animation, board flipping, and promotion.
 
-Turn ownership rule: Player 1 always plays the color shown at the bottom of
-the board. Flipping the board therefore also switches which color Player 1
-(and, in AI mode, the computer) controls.
+Turn ownership: Player 1 always plays the colour at the bottom of the board,
+so flipping the board also switches which colour Player 1 (and, against the
+AI, the computer) controls.
 """
 import threading
 
@@ -21,27 +18,25 @@ from engine.movegen import generate_legal
 from engine.search import find_best_move
 from engine.tt import TTable
 
-# Type alias matching movegen's lightweight move format
+# Matches movegen's lightweight move format
 MoveTuple = tuple[int, int, int, int, int]
 
-# Shared UCI engine subprocess (PyPy-hosted when available, see uci_client).
-# Created lazily on the first AI turn and reused for the whole session so
-# PyPy's JIT stays warm between moves. The 'failed' latch makes sure a
-# broken setup is only attempted once, not on every single AI turn.
+# Shared UCI subprocess, PyPy-hosted when available. Spawned on the first AI
+# turn and kept for the session so the JIT stays warm. The failure latch stops
+# a broken setup being retried on every turn.
 _engine_client: uci_client.UciEngineClient | None = None
 _engine_client_failed = False
 
 
 def _get_engine_client() -> uci_client.UciEngineClient | None:
     """
-    Return the shared UCI engine subprocess, spawning it on first use.
+    The shared engine subprocess, spawned on first use.
 
     Returns
     -------
     uci_client.UciEngineClient | None
-        A ready engine client, or None when disabled by config, no PyPy
-        interpreter exists, or a previous attempt failed (in-process
-        search is the fallback in every case).
+        None when disabled by config, when no PyPy exists, or after a failed
+        attempt. The in-process search is the fallback in every case.
     """
     global _engine_client, _engine_client_failed
     if not config.AI_USE_UCI_ENGINE or _engine_client_failed:
@@ -60,7 +55,7 @@ def _get_engine_client() -> uci_client.UciEngineClient | None:
 
 
 def _drop_engine_client() -> None:
-    """Shut down a misbehaving engine subprocess and stop using it."""
+    """Shut down a misbehaving subprocess and stop using it."""
     global _engine_client, _engine_client_failed
     if _engine_client is not None:
         _engine_client.close()
@@ -75,28 +70,15 @@ def run_main_menu(
     button_font: pg.font.Font
 ) -> str | None:
     """
-    Display the start menu and wait for the player to pick a mode.
+    Run the start menu until the player picks a mode.
 
-    The menu also hosts the piece-set selector, which cycles through the
-    image sets found under pieces/ and reloads the piece graphics in place.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    clock : pygame.time.Clock
-        The clock object for framerate regulation.
-    title_font : pygame.font.Font
-        Large font used for the game title.
-    button_font : pygame.font.Font
-        Font used for the menu buttons.
+    Also hosts the piece-set selector, which cycles the sets under pieces/ and
+    reloads the graphics in place.
 
     Returns
     -------
     str or None
-        'ai' to play against the computer, 'human' for two players,
-        'analysis' for the FEN/PGN game-analysis flow, or None if the
-        window was closed.
+        'ai', 'human', 'analysis', or None when the window was closed.
     """
     piece_sets = graphics.list_piece_sets()
     while True:
@@ -112,8 +94,8 @@ def run_main_menu(
                 if analysis_btn.collidepoint(e.pos):
                     return 'analysis'
                 if ui.get_piece_set_button_rect().collidepoint(e.pos):
-                    # Cycle to the next set and reload the piece images so
-                    # the preview (and the next game) picks them up
+                    # Next set, reloaded so the preview and the next game
+                    # both pick it up
                     current = piece_sets.index(config.PIECE_SET) if config.PIECE_SET in piece_sets else 0
                     next_set = piece_sets[(current + 1) % len(piece_sets)]
                     graphics.load_pieces_images(next_set)
@@ -130,25 +112,13 @@ def run_time_control_menu(
     button_font: pg.font.Font
 ) -> str | None:
     """
-    Display the time-control menu and wait for the player to pick a mode.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    clock : pygame.time.Clock
-        The clock object for framerate regulation.
-    title_font : pygame.font.Font
-        Large font used for the game title.
-    button_font : pygame.font.Font
-        Font used for the menu buttons.
+    Run the time-control menu until the player picks one.
 
     Returns
     -------
     str or None
-        The chosen key into `config.GAME_MODES`, `ui.BACK_SENTINEL` if the
-        player asked to return to the opponent menu, or None if the window
-        was closed.
+        A key into `config.GAME_MODES`, `ui.BACK_SENTINEL` to go back, or
+        None when the window was closed.
     """
     while True:
         for e in pg.event.get():
@@ -166,51 +136,43 @@ def run_time_control_menu(
         clock.tick(config.MAX_FPS)
 
 
-# Game-long transposition table for the in-process fallback search, so each
-# move starts warm from the previous searches' work (the same reuse the PyPy
-# UCI subprocess already gets on its own side). Reset by invalidate_ai_search()
-# on undo/flip/restart. Unused when the UCI subprocess handles the search.
+# Game-long table for the in-process fallback search, so each move starts warm
+# — the same reuse the subprocess gets on its own side. Cleared on
+# undo/flip/restart, and unused when the subprocess handles the search.
 _ai_transposition_table: TTable = {}
 
 
 def start_ai_search(gs: board.GameState, generation: int, holder: dict) -> None:
     """
-    Launch the AI move search on a background daemon thread.
+    Start the AI search on a background daemon thread.
 
-    The search runs on an isolated copy of the game state (rebuilt from FEN
-    plus the Zobrist history for repetition awareness), so the UI thread can
-    keep rendering the real board while the engine thinks.
+    Searches an isolated copy of the state, rebuilt from FEN plus the Zobrist
+    history, so the UI thread keeps rendering the real board meanwhile.
 
     Parameters
     ----------
     gs : board.GameState
-        The live game state to search from (not mutated).
+        The live game; not mutated.
     generation : int
-        Tag identifying this search; stale results (from searches invalidated
-        by an undo, flip, or restart) are recognized by a mismatched tag.
+        Tags this search. An undo, flip or restart bumps the counter, so a
+        mismatched tag identifies a stale result.
     holder : dict
-        Shared result slot. The worker writes 'move' first, then 'generation',
-        so a matching generation guarantees the move is present.
-
-    Returns
-    -------
-    None
+        Shared result slot. The worker writes 'move' before 'generation', so a
+        matching generation guarantees the move is there.
     """
     search_gs = board.GameState.from_fen(gs.to_fen())
-    # Carry the real game's position history over so the engine can detect
-    # (or aim for) threefold repetitions correctly
+    # Carry the position history over, so repetitions are visible
     search_gs.zobrist_history = list(gs.zobrist_history)
 
-    # Snapshot the game's move list now, on the UI thread: the engine
-    # subprocess replays it from the start position, which both sets up the
-    # position and rebuilds the repetition history on the engine's side
+    # Snapshot the move list on the UI thread. The subprocess replays it from
+    # the start, which sets up the position and its repetition history at once.
     uci_moves = [move.get_uci_notation() for move in gs.move_log]
 
     def _worker() -> None:
         best: MoveTuple | None = None
 
-        # Preferred path: the persistent UCI subprocess (PyPy-hosted when
-        # available). Any protocol failure just drops us to the fallback.
+        # Preferred path: the persistent subprocess. Any protocol failure
+        # drops through to the fallback.
         client = _get_engine_client()
         if client is not None:
             try:
@@ -228,7 +190,7 @@ def start_ai_search(gs: board.GameState, generation: int, holder: dict) -> None:
             except uci_client.EngineClientError:
                 _drop_engine_client()
 
-        # Fallback (and the normal path without PyPy): search in-process
+        # Fallback, and the normal path without PyPy
         if best is None:
             best = find_best_move(
                 search_gs,
@@ -244,23 +206,14 @@ def start_ai_search(gs: board.GameState, generation: int, holder: dict) -> None:
 
 def _parse_imported_game(text: str) -> board.GameState:
     """
-    Turn the import screen's text buffer into a replayed GameState.
+    Turn the import screen's text into a replayed GameState.
 
-    Parameters
-    ----------
-    text : str
-        The user-supplied string; a FEN (single line, 8 ranks) is loaded as
-        a bare position, anything else is parsed as PGN movetext.
-
-    Returns
-    -------
-    board.GameState
-        The imported game, with any moves already applied.
+    A FEN loads as a bare position; anything else is parsed as PGN movetext.
 
     Raises
     ------
     ValueError
-        With a user-readable message when the text is not a valid game.
+        With a message meant for the user.
     """
     stripped = text.strip()
     if not stripped:
@@ -271,7 +224,7 @@ def _parse_imported_game(text: str) -> board.GameState:
         if placement.count('K') != 1 or placement.count('k') != 1:
             raise ValueError('A FEN needs exactly one king per side')
         gs = board.GameState.from_fen(stripped)
-        generate_legal(gs)  # Prime the check/terminal flags for rendering
+        generate_legal(gs)  # prime the check and terminal flags
         return gs
 
     return pgn.game_from_pgn(stripped)
@@ -279,21 +232,11 @@ def _parse_imported_game(text: str) -> board.GameState:
 
 def _clone_game_for_review(gs: board.GameState) -> board.GameState:
     """
-    Rebuild the current game on a fresh GameState for reviewing.
+    Rebuild the current game on a fresh GameState, for reviewing.
 
-    The review navigates (and can even extend) its GameState freely, so it
-    must never share state with the live game. Replaying through the move
-    generator keeps notation metadata (disambiguation, check marks) intact.
-
-    Parameters
-    ----------
-    gs : board.GameState
-        The live game (games always start from the standard position).
-
-    Returns
-    -------
-    board.GameState
-        An independent copy holding the same move history.
+    The review navigates and even extends its state freely, so it must never
+    share one with the live game. Replaying through the move generator keeps
+    the notation metadata intact.
     """
     clone = board.GameState()
     for played in gs.move_log:
@@ -304,7 +247,7 @@ def _clone_game_for_review(gs: board.GameState) -> board.GameState:
         )
         clone.make_move(matched)
 
-    generate_legal(clone)  # Refresh terminal flags
+    generate_legal(clone)  # refresh the terminal flags
     if clone.is_checkmate and clone.move_log:
         clone.move_log[-1].is_checkmate = True
         clone.move_log[-1].is_check = False
@@ -318,24 +261,12 @@ def run_import_menu(
     font: pg.font.Font,
 ) -> board.GameState | str:
     """
-    Display the Game Analysis import screen and collect a FEN or PGN.
-
-    Parameters
-    ----------
-    screen : pygame.Surface
-        The main display surface.
-    clock : pygame.time.Clock
-        The clock object for framerate regulation.
-    title_font : pygame.font.Font
-        Large font used for the screen title.
-    font : pygame.font.Font
-        Font for the text area and buttons.
+    Run the Game Analysis import screen until a FEN or PGN is accepted.
 
     Returns
     -------
     board.GameState or str
-        The successfully imported game, or the sentinel strings 'back'
-        (return to the main menu) / 'quit' (window closed).
+        The imported game, or 'back' / 'quit'.
     """
     text = ''
     error: str | None = None
@@ -387,45 +318,37 @@ def run_review(
     gs: board.GameState,
 ) -> str | None:
     """
-    Run the game-review screen for an imported or just-played game.
+    Run the review screen for an imported or just-played game.
 
-    The board gains an evaluation-bar gutter on the left (the window is
-    temporarily widened for it), every move gets a chess.com-style quality
-    tag as the background analysis progresses, and the current move's tag is
-    also badged on the piece it moved. New moves can be played directly on
-    the board from any position: at the game's end they extend the game,
-    anywhere else they branch into a variation with its own analysis, left
-    again via the "Back to game" strip or by rewinding past its start.
+    The board gains an eval-bar gutter on the left, the window widening to
+    fit it, and each move gets a quality tag as the analysis progresses.
+    Moves can be played on the board from any position: at the game's end
+    they extend it, anywhere else they open a variation with its own
+    analysis, left again via the "Back to game" strip or by rewinding past
+    its start.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface (recreated wider while reviewing).
+        Recreated wider while reviewing.
     clock : pygame.time.Clock
-        The clock object for framerate regulation.
-    move_log_font : pygame.font.Font
-        Font for the review panel.
-    coord_font : pygame.font.Font
-        Font for the board coordinate labels.
-    bar_font : pygame.font.Font
-        Font for the player bars.
+    move_log_font, coord_font, bar_font : pygame.font.Font
     gs : board.GameState
-        The game to review. Must be a dedicated copy: the review rewinds and
-        replays it, and can append exploration moves.
+        The game to review. Must be a dedicated copy — this rewinds, replays
+        and appends to it.
 
     Returns
     -------
     str or None
-        'exit' when the player leaves the review normally, or None if the
-        window was closed (the caller should shut the program down).
+        'exit' on a normal exit, None when the window was closed.
     """
-    # Enter the review layout: widen the window and shift the board right so
-    # the eval bar gets its gutter (board_to_screen handles the rest)
+    # Widen the window and shift the board right for the eval-bar gutter;
+    # board_to_screen handles the rest
     config.BOARD_LEFT = config.EVAL_BAR_WIDTH
     screen = pg.display.set_mode((config.EVAL_BAR_WIDTH + config.WIDTH, config.HEIGHT))
     eval_font = pg.font.SysFont('Arial', 11, bold=True)
 
-    # Rewind to the first position; its FEN seeds the background analyser
+    # Rewind to the start; that FEN seeds the analyser
     all_moves: list[board.Move] = list(gs.move_log)
     for _ in range(len(all_moves)):
         gs.unmake_move()
@@ -443,13 +366,12 @@ def run_review(
     valid_moves = generate_legal(gs)
     sq_selected: tuple[int, int] | None = None
     player_clicks: list[tuple[int, int]] = []
-    displayed_share = 0.5  # Smoothed eval-bar position (chess.com-style glide)
+    displayed_share = 0.5  # smoothed eval-bar position
     result: str | None = None
 
-    # Variation state: playing a move that departs from the game branches
-    # into a side line with its own analyser. Rewinding past its first move
-    # (or the "Back to game" strip) returns to the mainline, whose analysis
-    # keeps running in the background the whole time.
+    # Variation state. A move that departs from the game branches into a side
+    # line with its own analyser; rewinding past its first move, or the Back
+    # strip, returns to the mainline, whose analysis never stopped.
     var_fen = ''
     var_base = 0
     var_moves: list[board.Move] = []
@@ -457,30 +379,29 @@ def run_review(
     var_cursor = 0
 
     def current_variation() -> review.Variation | None:
-        """Package the variation state for the drawing/hit-test helpers."""
+        """Package the variation state for the drawing helpers."""
         if var_worker is None:
             return None
         return var_base, var_moves, var_worker, var_cursor
 
     def refresh_position() -> None:
-        """Regenerate legal moves and clear the click selection after a nav."""
+        """Regenerate legal moves and clear the selection, after navigating."""
         nonlocal valid_moves, sq_selected, player_clicks
         valid_moves = generate_legal(gs)
         sq_selected = None
         player_clicks = []
 
     def mark_terminal(move: board.Move) -> None:
-        """Stamp '#' on a just-played mating move (flags are already fresh)."""
+        """Stamp '#' on a mating move; the flags are already fresh."""
         if gs.is_checkmate:
             move.is_checkmate = True
             move.is_check = False
 
     def leave_variation(unwind: bool) -> None:
         """
-        Drop the active variation and return to the mainline.
+        Drop the variation and return to the mainline.
 
-        With `unwind`, the variation's moves are also taken back off the
-        board (used by the Back strip and mainline jumps); without it the
+        `unwind` also takes its moves back off the board; without it the
         caller has already navigated to the branch point.
         """
         nonlocal var_worker, var_moves, var_cursor
@@ -496,7 +417,7 @@ def run_review(
         refresh_position()
 
     def go_to(target: int, animate: bool = False) -> None:
-        """Jump to `target` mainline moves played (exits any variation)."""
+        """Jump to `target` mainline moves played, exiting any variation."""
         nonlocal cursor
         leave_variation(unwind=True)
         target = max(0, min(target, len(all_moves)))
@@ -520,7 +441,7 @@ def run_review(
         refresh_position()
 
     def go_to_in_variation(target: int) -> None:
-        """Jump to `target` variation moves played (0 exits the variation)."""
+        """Jump to `target` variation moves played; 0 exits the variation."""
         nonlocal var_cursor
         target = max(0, min(target, len(var_moves)))
         while var_cursor > target:
@@ -535,7 +456,7 @@ def run_review(
             refresh_position()
 
     def step_forward() -> None:
-        """Advance one move along the active line, with animation."""
+        """Advance one move along the active line."""
         nonlocal var_cursor
         if var_worker is not None:
             if var_cursor < len(var_moves):
@@ -548,7 +469,7 @@ def run_review(
             go_to(cursor + 1, animate=True)
 
     def step_back() -> None:
-        """Step one move back; leaving a variation's first move exits it."""
+        """Step back one move; stepping off a variation's first move exits it."""
         nonlocal var_cursor
         if var_worker is not None:
             move = gs.move_log[-1]
@@ -566,20 +487,20 @@ def run_review(
 
     def play_board_move(matched: board.Move) -> None:
         """
-        Handle a move the user played on the board, branching if needed.
+        Handle a move played on the board, branching if it departs.
 
         Following the current line just steps forward. A new move at the
-        game's end extends the mainline analysis; anywhere else it opens
-        (or extends/rewrites) a variation with its own analyser.
+        game's end extends the mainline; anywhere else it opens, extends or
+        rewrites a variation.
         """
         nonlocal cursor, var_fen, var_base, var_moves, var_worker, var_cursor
 
         if var_worker is None:
             if cursor < len(all_moves) and matched == all_moves[cursor]:
-                go_to(cursor + 1, animate=True)  # Just following the game
+                go_to(cursor + 1, animate=True)  # following the game
                 return
             if cursor == len(all_moves):
-                # Past the final position: the game itself grows
+                # Past the final position: the game grows
                 gs.make_move(matched)
                 all_moves.append(matched)
                 worker.append_move(matched.to_ai_tuple())
@@ -588,7 +509,7 @@ def run_review(
                 refresh_position()
                 mark_terminal(matched)
                 return
-            # Departing from the game mid-history: open a variation
+            # Mid-history departure: open a variation
             var_fen = gs.to_fen()
             var_base = cursor
             gs.make_move(matched)
@@ -604,17 +525,17 @@ def run_review(
             return
 
         if var_cursor < len(var_moves) and matched == var_moves[var_cursor]:
-            step_forward()  # Just following the variation
+            step_forward()  # following the variation
             return
 
         gs.make_move(matched)
         if var_cursor == len(var_moves):
-            # At the variation's tip: extend it
+            # At the tip: extend it
             var_moves.append(matched)
             var_worker.append_move(matched.to_ai_tuple())
         else:
             # Mid-variation: keep the prefix, replace the tail. The analyser
-            # cannot truncate, so the shortened line gets a fresh one.
+            # cannot truncate, so the shorter line gets a fresh one.
             var_worker.stop()
             var_moves = var_moves[:var_cursor] + [matched]
             var_worker = analysis.GameAnalysis(
@@ -655,8 +576,8 @@ def run_review(
                     if var_worker is not None and review.get_variation_back_rect().collidepoint(location):
                         leave_variation(unwind=True)
                     else:
-                        # The list shows the variation while one is active,
-                        # so the returned index belongs to the active line
+                        # The list shows whichever line is active, so the
+                        # index belongs to that one
                         target_index = review.get_review_log_click_index(
                             location, len(all_moves), cursor, move_log_font,
                             current_variation()
@@ -671,9 +592,8 @@ def run_review(
                     clicked_square = graphics.screen_to_board(location[0], location[1], board_flipped)
                     if clicked_square is None:
                         continue
-                    # Move input mirrors the game's two-click entry (with
-                    # auto-queen promotions); any legal move works from any
-                    # position — departures from the game open a variation
+                    # The same two-click entry as the game, auto-queening.
+                    # Any legal move works from any position.
                     sq_selected, player_clicks = graphics.apply_square_click(
                         sq_selected, player_clicks, clicked_square
                     )
@@ -694,9 +614,8 @@ def run_review(
                 elif e.key == pg.K_DOWN:
                     go_to(len(all_moves))
 
-        # Eval bar: glide the displayed share toward the current position's
-        # win percentage as its evaluation becomes available. The active
-        # line (mainline or variation) supplies the evaluation and tags.
+        # Glide the eval bar toward the current win percentage as it becomes
+        # available. The active line supplies the evaluation and the tags.
         if var_worker is not None:
             current_eval = var_worker.evals[var_cursor]
             shown_move = var_moves[var_cursor - 1] if var_cursor > 0 else None
@@ -713,7 +632,6 @@ def run_review(
             eval_text = '...'
         displayed_share += (target_share - displayed_share) * min(1.0, dt_ms * 0.01)
 
-        # Rendering
         graphics.draw_game_state(screen, gs, valid_moves, sq_selected, board_flipped, coord_font)
         review.draw_review_bars(screen, gs, bar_font, board_flipped)
         review.draw_eval_bar(screen, displayed_share, eval_text, board_flipped, eval_font)
@@ -726,13 +644,13 @@ def run_review(
         if current_eval is not None and current_eval.best_move is not None:
             review.draw_best_move_arrow(screen, current_eval.best_move, board_flipped)
         if gs.is_checkmate or gs.is_stalemate:
-            # Only a line's final position can be terminal, so the flags
-            # (refreshed on every navigation) are safe to trust here
+            # Only a line's final position can be terminal, and the flags
+            # are refreshed on every navigation
             review.draw_end_badges(screen, gs, board_flipped)
 
         pg.display.flip()
 
-    # Leave the review layout: stop the analysers and restore the window
+    # Stop the analysers and restore the window
     worker.stop()
     if var_worker is not None:
         var_worker.stop()
@@ -751,100 +669,87 @@ def run_game(
     mode_key: str
 ) -> bool:
     """
-    Run the main game loop: input handling, turn management, and rendering.
+    Run the game loop: input, turn management, clocks, rendering.
 
     Parameters
     ----------
     screen : pygame.Surface
-        The main display surface.
     clock : pygame.time.Clock
-        The clock object for framerate regulation.
-    move_log_font : pygame.font.Font
-        Font for the move log panel and promotion menu.
-    coord_font : pygame.font.Font
-        Font for the board coordinate labels.
-    bar_font : pygame.font.Font
-        Font for the player info bars.
+    move_log_font, coord_font, bar_font : pygame.font.Font
     vs_ai : bool
-        True when Player 2 is the AI move finder.
+        Player 2 is the engine.
     mode_key : str
-        Key into `config.GAME_MODES` picking the time control (or "No Clock"
-        to play untimed).
+        Key into `config.GAME_MODES`, or "No Clock" to play untimed.
 
     Returns
     -------
     bool
-        True if the player left via the in-game "Main Menu" button (the
-        caller should loop back to the opponent menu); False if the window
-        was closed instead.
+        True when the player left via "Main Menu", so the caller should show
+        the opponent menu again; False when the window was closed.
     """
     gs = board.GameState()
     valid_moves = generate_legal(gs)
 
-    # State flags for move execution and animation
+    # Move execution and animation flags
     move_made = False
     move_unmake = False
-    move_to_unmake = None  # Temp variable to store move to undo for animation purposes
+    move_to_unmake = None  # the move to animate backwards
 
-    undone_moves: list[board.Move] = []  # Stack to manage forward and backward history
-    board_flipped = False  # State flag for flipping the board view
-    promoting_move: board.Move | None = None  # Stores the move object temporarily when a pawn promotes
-    return_to_menu = False  # Set when the player clicks "Main Menu" instead of closing the window
+    undone_moves: list[board.Move] = []  # redo stack
+    board_flipped = False
+    promoting_move: board.Move | None = None  # held while the picker is up
+    return_to_menu = False
 
     running = True
     sq_selected: tuple[int, int] | None = None
     player_clicks: list[tuple[int, int]] = []
 
-    # Chess clock: None means untimed (mirrors the pre-timer behavior). The
-    # increment is added to the mover's own clock right after their move.
+    # None means untimed. The increment is credited to the mover right after
+    # their move.
     initial_time, increment = config.GAME_MODES[mode_key]
     clocks: dict[str, float] | None = (
         {'w': float(initial_time), 'b': float(initial_time)} if initial_time is not None else None
     )
-    flag_fallen: str | None = None  # Color whose clock reached zero, if any
+    flag_fallen: str | None = None  # colour whose clock reached zero
 
-    # AI search state: results arrive asynchronously tagged with a generation
-    # counter, so anything started before an undo/flip/restart gets discarded
+    # AI results arrive tagged with a generation counter, so anything started
+    # before an undo, flip or restart is discarded
     ai_thinking = False
     search_generation = 0
     ai_result: dict = {}
 
     def invalidate_ai_search() -> None:
-        """Discard any in-flight AI search result (after undo/flip/restart)."""
+        """Discard any in-flight AI result, after an undo, flip or restart."""
         nonlocal ai_thinking, search_generation
         search_generation += 1
         ai_thinking = False
-        # The board changed under the fallback engine; drop its warm table so a
-        # stale line can't leak into the next search.
+        # The board changed under the fallback engine, so drop its warm table
         _ai_transposition_table.clear()
 
     def is_human_turn() -> bool:
-        """Check whether the side to move is controlled by a human."""
+        """Is the side to move controlled by a human?"""
         player_one_color = 'b' if board_flipped else 'w'
         return (not vs_ai) or gs.friendly_color == player_one_color
 
     def is_game_over() -> bool:
         """
-        Report whether the game has ended, by any of its three routes.
+        Has the game ended, by any of its three routes?
 
-        Derived rather than stored, and that is the point. A stored
-        `game_over` flag has to be cleared by the move handler and set again by
-        the render block, which restores it for checkmate and stalemate but has
-        no natural place to restore it for a fallen flag. Undoing a move after
-        losing on time then clears the flag for good: the clock starts ticking
-        again and the board accepts clicks, underneath a banner still
-        announcing the forfeit. Three sources of truth, two of them
-        refreshed.
+        Derived rather than stored, deliberately. A stored flag has to be
+        cleared by the move handler and set again while rendering, which works
+        for checkmate and stalemate but has nowhere natural to restore a
+        fallen flag: undoing a move after losing on time then clears it for
+        good, and the clock ticks again under a banner announcing the forfeit.
         """
         return gs.is_checkmate or gs.is_stalemate or flag_fallen is not None
 
     def apply_increment(mover_color: str) -> None:
-        """Credit the increment to the player who just completed a live move."""
+        """Credit the increment to whoever just moved."""
         if clocks is not None:
             clocks[mover_color] += increment
 
     def commit_move(move: board.Move) -> None:
-        """Play a live move: apply it, credit the increment, clear the redo stack."""
+        """Play a live move: apply it, credit the increment, drop the redo stack."""
         nonlocal move_made
         mover_color = gs.friendly_color
         gs.make_move(move)
@@ -853,7 +758,7 @@ def run_game(
         undone_moves.clear()
 
     def undo_half_moves(count: int) -> int:
-        """Undo up to `count` half-moves, pushing them onto the redo stack."""
+        """Undo up to `count` half-moves onto the redo stack."""
         undone = 0
         for _ in range(count):
             if not gs.move_log:
@@ -865,8 +770,8 @@ def run_game(
 
     def undo_for_player() -> None:
         """
-        Undo one half-move; in AI mode keep undoing (max one more) until it
-        is the human's turn again, so the AI doesn't instantly replay.
+        Undo one half-move, plus one more against the AI if that is what it
+        takes to reach the human's turn — otherwise the AI just replays.
         """
         nonlocal move_made, move_unmake, move_to_unmake
         invalidate_ai_search()
@@ -878,7 +783,7 @@ def run_game(
             move_to_unmake = undone_moves[-1]
 
     def reset_game() -> None:
-        """Restore a fresh GameState and clear every interaction flag."""
+        """Start over: a fresh GameState and every flag cleared."""
         nonlocal gs, valid_moves, sq_selected, player_clicks
         nonlocal move_made, move_unmake, move_to_unmake, promoting_move
         nonlocal clocks, flag_fallen
@@ -896,16 +801,14 @@ def run_game(
         flag_fallen = None
 
     while running:
-        # Ticking is measured once per frame here (rather than at the loop's
-        # end) so the elapsed time is known before anything else this frame
-        # reads the clocks
+        # Ticked at the top of the frame, so the elapsed time is known before
+        # anything else reads the clocks
         dt_ms = clock.tick(config.MAX_FPS)
         human_turn = is_human_turn()
 
-        # Chess-clock countdown: only the side to move loses time, and only
-        # while a game is actually in progress (not mid-promotion or over).
-        # Time spent inside animate_move's own render loop isn't charged
-        # here since it ticks the same pygame Clock itself.
+        # Only the side to move loses time, and only while the game is
+        # actually in progress. Time inside animate_move is not charged here:
+        # it ticks the same pygame Clock itself.
         if clocks is not None and not is_game_over() and promoting_move is None:
             ticking_color = gs.friendly_color
             clocks[ticking_color] = max(0.0, clocks[ticking_color] - dt_ms / 1000)
@@ -916,12 +819,12 @@ def run_game(
             if e.type == pg.QUIT:
                 running = False
 
-            # Mouse Event Handling (panel buttons stay usable after game over,
-            # so the player can restart or step back through the history)
+            # The panel buttons stay live after the game ends, so the player
+            # can restart or step back through the history
             elif e.type == pg.MOUSEBUTTONDOWN:
                 location = pg.mouse.get_pos()
 
-                # Intercept click if promotion interface is active
+                # The promotion picker swallows clicks while it is up
                 if promoting_move is not None:
                     menu_bg_rect, _, menu_rects = ui.get_promotion_menu_rects(promoting_move, board_flipped)
                     clicked_option = None
@@ -930,23 +833,23 @@ def run_game(
                             clicked_option = option
                             break
 
-                    # Apply the chosen promotion piece
+                    # A piece was chosen
                     if clicked_option in ['Q', 'N', 'R', 'B']:
                         promoting_move.promotion_piece = clicked_option
                         commit_move(promoting_move)
 
-                    # Cancel the move if clicked 'x' or outside the menu
+                    # 'x' or a click outside cancels the move
                     sq_selected = None
                     player_clicks = []
                     promoting_move = None
-                    continue  # Skip to next event to avoid phantom clicks
+                    continue  # avoid a phantom click on the board below
 
-                # Logic when a player clicks inside the board area
+                # A click on the board
                 elif location[0] < config.BOARD_WIDTH:
                     clicked_square = graphics.screen_to_board(location[0], location[1], board_flipped)
 
-                    # Ignore board clicks on the player bars, after the game
-                    # has ended, or during the AI's turn
+                    # Ignore clicks on the bars, after the game ends, or
+                    # while the AI is thinking
                     if clicked_square is None or is_game_over() or not human_turn or ai_thinking:
                         continue
 
@@ -957,17 +860,17 @@ def run_game(
                     if len(player_clicks) == 2:
                         matched = graphics.match_click_move(valid_moves, player_clicks)
                         if matched is None:
-                            # Not a legal pair: treat the second click as the
-                            # start of a fresh selection rather than resetting
+                            # Not a legal pair: the second click starts a
+                            # fresh selection rather than clearing it
                             player_clicks = player_clicks[1:]
                         elif matched.is_pawn_promotion:
-                            promoting_move = matched  # Pause logic to display UI menu
+                            promoting_move = matched  # wait for the picker
                         else:
                             commit_move(matched)
                             sq_selected = None
                             player_clicks = []
 
-                # Logic when a player clicks inside the move log panel area
+                # A click in the move-log panel
                 else:
                     menu_btn, review_btn, prev_btn, next_btn, restart_btn, flip_btn = \
                         ui.get_control_button_rects(show_review=is_game_over())
@@ -977,9 +880,8 @@ def run_game(
                         running = False
 
                     elif is_game_over() and review_btn.collidepoint(location):
-                        # Post-game review of the finished game, on an
-                        # isolated copy; the final position (and its history
-                        # browsing) is restored untouched when it closes
+                        # Review the finished game on an isolated copy, so the
+                        # live position comes back untouched
                         promoting_move = None
                         outcome = run_review(
                             screen, clock, move_log_font, coord_font, bar_font,
@@ -993,8 +895,8 @@ def run_game(
                         reset_game()
 
                     elif flip_btn.collidepoint(location):
-                        # Flipping also swaps which color Player 1 controls,
-                        # so any in-flight AI search must be discarded
+                        # Flipping swaps which colour Player 1 controls, so
+                        # any in-flight search is now wrong
                         board_flipped = not board_flipped
                         invalidate_ai_search()
                         sq_selected = None
@@ -1012,7 +914,7 @@ def run_game(
                             move_made = True
 
                     else:
-                        # Evaluate move selection clicks mathematically within the log
+                        # A click on a notation line: jump there
                         promoting_move = None
                         target_index = ui.get_move_log_click_index(
                             location, len(gs.move_log), move_log_font,
@@ -1023,7 +925,7 @@ def run_game(
                             target_len = target_index + 1
                             current_len = len(gs.move_log)
 
-                            # Undo iteratively to reach history target
+                            # Rewind to the target
                             if target_len < current_len:
                                 invalidate_ai_search()
                                 undo_half_moves(current_len - target_len)
@@ -1031,24 +933,23 @@ def run_game(
                                 move_unmake = True
                                 move_to_unmake = undone_moves[-1]
 
-                            # Redo iteratively to reach history target
+                            # Replay forward to the target
                             elif target_len > current_len:
                                 invalidate_ai_search()
                                 for _ in range(target_len - current_len):
                                     gs.make_move(undone_moves.pop())
                                 move_made = True
 
-            # Keyboard Event Handling
             elif e.type == pg.KEYDOWN:
-                if e.key == pg.K_z and (e.mod & (pg.KMOD_META | pg.KMOD_CTRL)):  # CTRL/CMD + Z -> Undo move
+                if e.key == pg.K_z and (e.mod & (pg.KMOD_META | pg.KMOD_CTRL)):  # undo
                     promoting_move = None
                     if len(gs.move_log) != 0:
                         undo_for_player()
 
-                if e.key == pg.K_r and (e.mod & (pg.KMOD_META | pg.KMOD_CTRL)):  # CTRL/CMD + R -> Reset game
+                if e.key == pg.K_r and (e.mod & (pg.KMOD_META | pg.KMOD_CTRL)):  # restart
                     reset_game()
 
-        # AI turn: launch a background search, then collect its result
+        # The AI's turn: start a search, then collect its result
         if (not is_game_over() and not move_made and not is_human_turn()
                 and promoting_move is None):
             if not ai_thinking:
@@ -1061,12 +962,11 @@ def run_game(
 
                 if ai_move_tuple is not None:
                     ai_move = board.Move.from_ai_tuple(ai_move_tuple, gs.board)
-                    # Reuse the pre-generated Move so notation metadata
-                    # (disambiguation) stays intact in the move log
+                    # Reuse the generated Move, so its notation metadata
+                    # survives into the move log
                     matched = next((m for m in valid_moves if m == ai_move), ai_move)
                     commit_move(matched)
 
-        # Game State Updates & Animation
         if move_made:
             if move_unmake and move_to_unmake is not None:
                 animation.animate_move(
@@ -1077,17 +977,15 @@ def run_game(
 
             valid_moves = generate_legal(gs)
 
-            # Identify absolute checkmate to format `#` in notation
+            # Stamp '#' on a mating move
             if gs.is_checkmate and len(gs.move_log) > 0:
                 gs.move_log[-1].is_checkmate = True
                 gs.move_log[-1].is_check = False
 
-            # Reset flags
             move_made = False
             move_unmake = False
             move_to_unmake = None
 
-        # Core Rendering
         forced_result = ('0-1' if flag_fallen == 'w' else '1-0') if flag_fallen is not None else None
 
         graphics.draw_game_state(screen, gs, valid_moves, sq_selected, board_flipped, coord_font)
@@ -1095,11 +993,11 @@ def run_game(
         ui.draw_move_log(screen, gs, move_log_font, forced_result,
                          show_review=is_game_over())
 
-        # Draw promotion UI overlay if a pawn reached the end rank
+        # The promotion picker sits over the board
         if promoting_move is not None:
             ui.draw_promotion_menu(screen, promoting_move, board_flipped, move_log_font)
 
-        # Render match end states. These only draw; the end state itself is
+        # End-of-game overlays. These only draw — the end state itself is
         # `is_game_over()`, so no branch here can forget to record it.
         if gs.is_checkmate:
             ui.winning_animation(screen, gs, not gs.white_to_move, board_flipped)
@@ -1114,13 +1012,7 @@ def run_game(
 
 
 def main() -> None:
-    """
-    Initialize pygame, show the opponent menu, and enter the game loop.
-
-    Returns
-    -------
-    None
-    """
+    """Initialize pygame, then loop between the menus, the game and reviews."""
     pg.init()
     screen = pg.display.set_mode((config.WIDTH, config.HEIGHT))
     pg.display.set_caption('PyCheckmate')
@@ -1128,27 +1020,25 @@ def main() -> None:
     screen.fill(pg.Color('white'))
 
     move_log_font = pg.font.SysFont('Arial', 16, False, False)
-    coord_font = pg.font.SysFont('Arial', 12, bold=True)  # Font for board coordinates
+    coord_font = pg.font.SysFont('Arial', 12, bold=True)
     title_font = pg.font.SysFont('Arial', 48, bold=True)
     bar_font = pg.font.SysFont('Arial', 16, bold=True)
 
-    # Pre-load assets
+    # Assets
     graphics.load_pieces_images()
     graphics.load_eval_icons()
     graphics.cache_coordinate_fonts(coord_font)
 
-    # Loop between the opponent menu, the time-control menu, and the game
-    # itself: "Back" on the time-control screen and "Main Menu" mid-game
-    # both return to the opponent menu instead of only quitting
+    # "Back" on the time-control screen and "Main Menu" mid-game both return
+    # to the opponent menu rather than quitting
     while True:
         choice = run_main_menu(screen, clock, title_font, move_log_font)
         if choice is None:
             break
 
         if choice == 'analysis':
-            # Import screen -> review, looping back to the import screen so
-            # several games can be analysed in a row; 'back' returns to the
-            # opponent menu and a closed window quits entirely
+            # Import, review, then back to the import screen, so several
+            # games can be analysed in a row
             quit_requested = False
             while True:
                 imported = run_import_menu(screen, clock, title_font, move_log_font)

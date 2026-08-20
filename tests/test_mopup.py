@@ -1,16 +1,13 @@
 """
-Tests for the mop-up evaluation — the term that converts won pawnless
-endgames.
+The mop-up evaluation: the term that converts won pawnless endgames.
 
-Without it, material plus piece-square tables is flat in K+Q vs K: every safe
-queen move scores identically, so the search has no reason to prefer the one
-that shrinks the enemy king's box, and the root shuffle picks arbitrarily
-among them until the 50-move rule takes the win away.
+Without it, material plus piece-square tables is flat in K+Q vs K — every safe
+queen move scores the same, so the search shuffles until the 50-move rule
+takes the win away.
 
-Two kinds of check here. The gradient tests are exact and instant — they ask
-whether `evaluate()` has an opinion at all, and whether it keeps quiet where
-it should. The playout test is the one that matters: it plays a real game out
-and asserts the mate actually arrives inside the 50-move limit.
+Two kinds of check. The gradient tests are exact and instant: does `evaluate()`
+have an opinion, and does it keep quiet where it should? The playout test is
+the one that matters, and asserts the mate actually arrives in time.
 """
 import pytest
 
@@ -22,19 +19,7 @@ from engine.search import find_best_move
 
 
 def _board(pieces: dict[str, str]) -> list[list[str]]:
-    """
-    Build a board array from a {square: piece} map, e.g. {'e1': 'wK'}.
-
-    Parameters
-    ----------
-    pieces : dict of str to str
-        Algebraic square names mapped to legacy piece codes.
-
-    Returns
-    -------
-    list of list of str
-        An 8x8 board array of legacy codes, empty squares as '--'.
-    """
+    """Build a board array from a {square: piece} map, e.g. {'e1': 'wK'}."""
     board = [['--' for _ in range(8)] for _ in range(8)]
     for square, code in pieces.items():
         col = ord(square[0]) - ord('a')
@@ -64,9 +49,8 @@ def test_mopup_walks_the_winning_king_in(custom_gs):
 
 def test_mopup_stays_quiet_without_a_mateable_advantage(custom_gs):
     """
-    Bishop against knight is dead drawn. Chasing there would burn the 50-move
-    clock on a position with no win in it, so the term must not fire — moving
-    the Black king to the rim should change nothing but the king tables.
+    Bishop against knight is dead drawn, so the term must not fire: moving the
+    losing king to the rim may change nothing but the king tables.
     """
     centre = custom_gs(_board({'a1': 'wK', 'c3': 'wB', 'g7': 'bN', 'd4': 'bK'}))
     rim = custom_gs(_board({'a1': 'wK', 'c3': 'wB', 'g7': 'bN', 'd8': 'bK'}))
@@ -96,12 +80,10 @@ def test_mopup_stays_quiet_while_pawns_remain(custom_gs):
 
 def test_bishop_knight_corners_match_the_bishop_color():
     """
-    The K+B+N table must aim at corners the bishop can actually cover.
+    The K+B+N table aims at corners the bishop can cover.
 
-    This is the whole point of having a second table: a bishop only controls
-    one square color, so the mate exists in exactly two corners. Driving the
-    king to either of the other two is not a slower win, it is no win — the
-    king walks straight back out.
+    A bishop controls one square colour, so the mate exists in exactly two
+    corners; the wrong corner is not a slower win but no win at all.
     """
     dark, light = _KBNK_PULL[1], _KBNK_PULL[0]
     # (row, col) with row 0 = rank 8: a8=(0,0) h8=(0,7) a1=(7,0) h1=(7,7).
@@ -116,21 +98,21 @@ def test_bishop_knight_corners_match_the_bishop_color():
 
 def _play_out(gs: GameState, move_limit: int, depth: int = 4) -> tuple[bool, int]:
     """
-    Play both sides with the search until mate, stalemate, or a move cap.
+    Play both sides with the search until mate, stalemate or a move cap.
 
     Parameters
     ----------
     gs : GameState
-        Position to play from; mutated in place.
+        Mutated in place.
     move_limit : int
-        Maximum plies to play before giving up.
+        Plies to play before giving up.
     depth : int, optional
-        Search depth per move. 4 converts every endgame covered here.
+        Search depth per move; 4 converts every endgame here.
 
     Returns
     -------
     tuple of (bool, int)
-        Whether checkmate was reached, and how many plies it took.
+        Whether mate was reached, and in how many plies.
     """
     # Seed the root shuffle, for the same reason `engine/tools/bench.py` does: it
     # changes how much the search prunes, so an unseeded playout is a
@@ -163,9 +145,8 @@ def _play_out(gs: GameState, move_limit: int, depth: int = 4) -> tuple[bool, int
 @pytest.mark.parametrize('piece, name', [('wQ', 'queen'), ('wR', 'rook')])
 def test_lone_piece_forces_mate_inside_the_fifty_move_limit(custom_gs, piece, name):
     """
-    The behavior the term exists for: K+Q vs K and K+R vs K must actually be
-    converted, not shuffled into a draw. 50 moves is 100 plies, and that is
-    the hard limit the rules impose — a search that needs more has not won.
+    The behaviour the term exists for: K+Q vs K and K+R vs K are converted,
+    not shuffled into a draw. 100 plies is the limit the rules impose.
     """
     gs = custom_gs(_board({'e1': 'wK', 'a1': piece, 'e8': 'bK'}))
     mated, plies = _play_out(gs, move_limit=100)

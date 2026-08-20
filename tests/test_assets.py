@@ -1,16 +1,14 @@
 """
-Tests that every SVG asset actually rasterizes to something visible.
+Every SVG asset must rasterize to something visible.
 
-The asset loaders in `gui.graphics` fail quietly by design: a missing file only
-prints a warning, and the caches in `config` are never cleared, so a broken set
-leaves the previous set's surfaces in place and the game keeps running with the
-wrong pieces on the board. A blank SVG is quieter still -- SDL_image's renderer
-happily returns a fully transparent surface for a file it cannot parse (a
-`<style>` block, for instance, which its rasterizer does not support), and
-nothing downstream ever complains.
+The loaders in `gui.graphics` fail quietly: a missing file only warns, and the
+caches are never cleared, so a broken set leaves the previous set's surfaces
+in place. A blank SVG is quieter still — SDL_image returns a fully transparent
+surface for a file it cannot parse, such as one using a `<style>` block, and
+nothing downstream complains.
 
-So the assertion that matters here is not "did a surface come back" but "does
-that surface have any opaque pixels in it".
+So the assertion that matters is not "did a surface come back" but "does it
+have any opaque pixels".
 """
 
 import os
@@ -41,20 +39,10 @@ def display():
 
 def has_opaque_pixels(surface: pg.Surface) -> bool:
     """
-    Report whether a surface contains any non-transparent pixel.
+    Does this surface hold any non-transparent pixel?
 
-    Sampling every 2nd pixel is plenty to tell "a drawn piece" from "an empty
-    surface", and keeps the whole suite well under a second.
-
-    Parameters
-    ----------
-    surface : pygame.Surface
-        The rasterized image to inspect.
-
-    Returns
-    -------
-    bool
-        True if at least one sampled pixel has a non-zero alpha.
+    Sampling every second pixel is plenty to tell a drawn piece from an empty
+    surface, and keeps the suite under a second.
     """
     width, height = surface.get_size()
     return any(
@@ -84,10 +72,8 @@ def test_piece_sets_are_discovered():
     """
     Discovery finds the sets actually on disk, whatever they are named.
 
-    Naming a specific optional set here would test what happens to be shipped
-    rather than the discovery mechanism, and would break the moment that set
-    was removed. This asserts instead that the shipped set is found and that
-    discovery reads the directory rather than returning a hard-coded list.
+    Naming an optional set would test what happens to be shipped rather than
+    the mechanism, and would break the moment that set was removed.
     """
     sets = graphics.list_piece_sets()
     assert 'standard' in sets, sets
@@ -97,12 +83,10 @@ def test_piece_sets_are_discovered():
 
 def test_assets_load_from_any_working_directory(tmp_path, monkeypatch):
     """
-    Assets resolve against the package, not the shell's current directory.
+    Assets resolve against the package, not the shell's working directory.
 
-    Building `Path('pieces')` relative to the CWD would mean the game only
-    starts when launched from the repo root. Running the whole load from an
-    empty temp directory is what catches a regression to a relative path, since
-    from the repo root a broken path still works.
+    A relative `Path('pieces')` would only work when launched from the repo
+    root, where a broken path still looks fine — hence the temp directory.
     """
     monkeypatch.chdir(tmp_path)
 

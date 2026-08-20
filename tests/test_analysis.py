@@ -1,7 +1,7 @@
 """
-Test suite for the game-review analysis module: win-percentage conversion,
-eval formatting, move classification thresholds, the sacrifice heuristic,
-opening-book lookups, and the background whole-game analyser.
+The game review: win-percentage conversion, eval formatting, the
+classification ladder, the sacrifice heuristic, book lookups, and the
+background whole-game analyser.
 """
 import time
 
@@ -21,20 +21,20 @@ def _eval(score_white: int, best=None, legal: int = 20) -> analysis.PositionEval
 
 # --- Win percentage and formatting ---
 def test_win_percent_is_symmetric_around_equality():
-    """Verify the logistic conversion is centered and monotonic."""
+    """The logistic conversion is centered and monotonic."""
     assert analysis.win_percent(0) == 50.0
     assert analysis.win_percent(200) > 60.0
     assert abs(analysis.win_percent(150) + analysis.win_percent(-150) - 100.0) < 1e-9
 
 
 def test_win_percent_saturates_on_mate_scores():
-    """Verify forced-mate scores map to certain win/loss."""
+    """Forced-mate scores map to certain win/loss."""
     assert analysis.win_percent(CHECKMATE_SCORE - 5) == 100.0
     assert analysis.win_percent(-(CHECKMATE_SCORE - 5)) == 0.0
 
 
 def test_format_eval_renders_cp_and_mate():
-    """Verify the eval-bar label formats for all score kinds."""
+    """The eval-bar label formats for all score kinds."""
     assert analysis.format_eval(130) == '+1.3'
     assert analysis.format_eval(-40) == '-0.4'
     assert analysis.format_eval(CHECKMATE_SCORE - 9) == 'M5'   # Mate in 9 plies
@@ -44,7 +44,7 @@ def test_format_eval_renders_cp_and_mate():
 
 # --- Classification ladder ---
 def test_classify_engine_move_is_best():
-    """Verify playing the engine's own move earns the Best tag."""
+    """Playing the engine's own move earns the Best tag."""
     move = (6, 4, 4, 4, 0)
     tag = analysis.classify_move(
         move, _eval(30, best=move), _eval(30), True, in_book=False, sacrifice=False
@@ -53,7 +53,7 @@ def test_classify_engine_move_is_best():
 
 
 def test_classify_win_percent_ladder():
-    """Verify increasing win% losses walk down the quality ladder."""
+    """Increasing win% losses walk down the quality ladder."""
     move = (6, 4, 4, 4, 0)
     other = (6, 0, 4, 0, 0)
 
@@ -71,7 +71,7 @@ def test_classify_win_percent_ladder():
 
 
 def test_classify_book_and_forced_take_priority():
-    """Verify book positions and only-moves bypass the ladder."""
+    """Book positions and only-moves bypass the ladder."""
     move = (6, 4, 4, 4, 0)
     assert analysis.classify_move(
         move, _eval(0, best=move), _eval(0), True, in_book=True, sacrifice=False
@@ -82,7 +82,7 @@ def test_classify_book_and_forced_take_priority():
 
 
 def test_classify_missed_mate_is_a_miss():
-    """Verify throwing away a forced mate earns the Miss tag."""
+    """Throwing away a forced mate earns the Miss tag."""
     move = (6, 4, 4, 4, 0)
     mate_score = CHECKMATE_SCORE - 3
     tag = analysis.classify_move(
@@ -93,7 +93,7 @@ def test_classify_missed_mate_is_a_miss():
 
 
 def test_classify_best_sacrifice_is_brilliant():
-    """Verify a sound sacrifice that is also the best move gets Brilliant."""
+    """A sound sacrifice that is also the best move gets Brilliant."""
     move = (4, 2, 3, 3, 0)
     tag = analysis.classify_move(
         move, _eval(50, best=move), _eval(60), True, in_book=False, sacrifice=True
@@ -102,7 +102,7 @@ def test_classify_best_sacrifice_is_brilliant():
 
 
 def test_classify_only_good_move_is_great():
-    """Verify a unique saving move gets Great when alternatives collapse."""
+    """A unique saving move gets Great when alternatives collapse."""
     move = (4, 2, 3, 3, 0)
     tag = analysis.classify_move(
         move, _eval(0, best=move), _eval(0), True,
@@ -112,7 +112,7 @@ def test_classify_only_good_move_is_great():
 
 
 def test_classify_black_perspective():
-    """Verify the ladder flips sign correctly for Black's moves."""
+    """The ladder flips sign correctly for Black's moves."""
     move = (1, 4, 3, 4, 0)
     # White-perspective score jumps +700 after Black's move: Black blundered
     tag = analysis.classify_move(
@@ -124,7 +124,7 @@ def test_classify_black_perspective():
 
 # --- Sacrifice heuristic ---
 def test_sacrifice_detects_hanging_queen_offer():
-    """Verify moving a queen onto an attacked, undefended square counts."""
+    """Moving a queen onto an attacked, undefended square counts."""
     gs = GameState.from_fen('6k1/5pp1/8/3r4/8/8/5PP1/3Q2K1 w - - 0 1')
     # Qxd5 captures a rook — not a sacrifice (gains material)
     assert not analysis.is_sacrifice(gs, (7, 3, 3, 3, 0))
@@ -133,12 +133,12 @@ def test_sacrifice_detects_hanging_queen_offer():
 
 
 def test_sacrifice_ignores_pawn_moves(gs):
-    """Verify pawn offers never count as (piece) sacrifices."""
+    """Pawn offers never count as (piece) sacrifices."""
     assert not analysis.is_sacrifice(gs, (6, 4, 4, 4, 0))  # e4
 
 
 def test_sacrifice_state_is_restored():
-    """Verify the make/unmake probe leaves the position untouched."""
+    """The make/unmake probe leaves the position untouched."""
     gs = GameState.from_fen('6k1/5pp1/8/3r4/8/8/5PP1/3Q2K1 w - - 0 1')
     key_before = gs.zobrist_key
     board_before = [row[:] for row in gs.board]
@@ -149,12 +149,12 @@ def test_sacrifice_state_is_restored():
 
 # --- Opening book ---
 def test_book_recognizes_theory_and_rejects_novelty(gs):
-    """Verify a mainline position is book and a random one is not.
+    """
+    A mainline position is book and a random one is not.
 
-    The review's `book` tag now probes the engine's real `books/book.json`
-    (see `engine.book.in_book`) rather than a second, hand-written table, so
-    this asserts against the shipped book. Skipped when the book is absent —
-    it is optional at runtime by design.
+    The `book` tag probes the real `books/book.json` rather than a second
+    hand-written table, so this asserts against the shipped book. Skipped when
+    it is absent, which is allowed by design.
     """
     if not book.in_book(GameState().zobrist_key):
         pytest.skip('books/book.json not present; the book is optional')
@@ -172,7 +172,7 @@ def test_book_recognizes_theory_and_rejects_novelty(gs):
 
 # --- Position evaluation & accuracy ---
 def test_evaluate_position_reports_white_perspective():
-    """Verify scores come back White-positive regardless of side to move."""
+    """Scores come back White-positive regardless of side to move."""
     # White is a queen up in both positions
     white_to_move = GameState.from_fen('6k1/8/8/8/8/8/8/Q5K1 w - - 0 1')
     black_to_move = GameState.from_fen('6k1/8/8/8/8/8/8/Q5K1 b - - 0 1')
@@ -183,7 +183,7 @@ def test_evaluate_position_reports_white_perspective():
 
 
 def test_search_position_scores_terminal_positions():
-    """Verify the score interface handles mate and stalemate roots."""
+    """The score interface handles mate and stalemate roots."""
     mated = GameState.from_fen('rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3')
     generate_legal(mated, for_ai=True)
     move, score = search_position(mated, max_depth=2, time_limit=5.0)
@@ -191,7 +191,7 @@ def test_search_position_scores_terminal_positions():
 
 
 def test_accuracy_from_drops_bounds():
-    """Verify the accuracy curve behaves at its extremes."""
+    """The accuracy curve behaves at its extremes."""
     assert analysis.accuracy_from_drops([]) == 100.0
     assert analysis.accuracy_from_drops([0.0, 0.0]) > 99.0
     assert analysis.accuracy_from_drops([50.0]) < 15.0
@@ -199,7 +199,7 @@ def test_accuracy_from_drops_bounds():
 
 # --- Whole-game analyser ---
 def test_game_analysis_worker_completes_and_tags():
-    """Verify the background analyser fills every eval and tag slot."""
+    """The background analyser fills every eval and tag slot."""
     start = GameState().to_fen()
     moves = [(6, 4, 4, 4, 0), (1, 4, 3, 4, 0)]  # 1. e4 e5
     worker = analysis.GameAnalysis(start, moves, max_depth=2, time_limit=1.0)

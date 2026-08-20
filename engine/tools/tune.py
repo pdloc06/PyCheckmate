@@ -1,95 +1,82 @@
 """
 Texel tuning: fit the evaluation's constants to real game outcomes.
 
-The evaluation carries ~34 hand-picked constants — piece values, the bishop
-pair, outpost and passed-pawn bonuses, pawn-structure penalties. This is the
-tool that fits them to data instead.
+The evaluation carries ~34 hand-picked constants. This fits them to data
+instead.
 
-The method (Peter Osterlund's, hence "Texel") is one idea. Take a large set of
-positions whose games are known to have been won, drawn or lost. Squash each
-position's evaluation through a sigmoid to turn centipawns into a predicted
-win probability, then choose the weights that minimize the squared error
-between that prediction and what actually happened. No chess knowledge is
-required to run it: the games supply the ground truth, and the fit decides
-what a bishop pair is worth.
+The method (Peter Osterlund's, hence "Texel") is one idea: take a large set of
+positions whose games are known to have been won, drawn or lost, squash each
+evaluation through a sigmoid to turn centipawns into a predicted win
+probability, and choose the weights minimizing the squared error against what
+actually happened. No chess knowledge is needed — the games are the ground
+truth, and the fit decides what a bishop pair is worth.
 
     E = mean over positions of (result - sigmoid(-K * score / 400)) ** 2
 
-`result` is 1.0, 0.5 or 0.0 from White's perspective, and `score` is
-`evaluate()` from White's perspective, so the two agree on sign by
-construction. K sets how sharply centipawns convert to probability and is
-fitted once, before any weight is touched, because every later comparison
-depends on it.
+`result` is 1.0, 0.5 or 0.0 and `score` is `evaluate()`, both from White's
+perspective, so they agree on sign by construction. K sets how sharply
+centipawns become probability, and is fitted once before any weight moves,
+because every later comparison depends on it.
 
 Where the positions come from
 -----------------------------
 
 Texel tuning wants hundreds of thousands of positions. Fitting ~30 parameters
-on a small set will happily learn the noise in it, and the resulting numbers
-look like an improvement while being worth nothing — the failure mode the
-measurement rules in `CLAUDE.md` exist to prevent.
+on a small set learns the noise in it, and the numbers look like an
+improvement while being worth nothing.
 
-Two safeguards are therefore built in rather than optional:
+Two safeguards are built in rather than optional:
 
 - *The split is by group, not by position.* Positions from one game are
-  strongly correlated (same pawn structure, same material, same result), so a
-  position-level split leaks the answer across it and makes validation error
-  meaninglessly optimistic. A group is one contiguous block of the input file,
-  where neighbouring lines come from the same game.
-- *A parameter change is only kept if it improves error on groups the fit has
-  never seen.* Training error always falls; that is what fitting does. Only
-  the held-out number is evidence.
+  strongly correlated, so a position-level split leaks the answer across it
+  and makes validation error meaninglessly optimistic. A group is one
+  contiguous block of the input file.
+- *A change is kept only if it improves error on groups the fit has never
+  seen.* Training error always falls; that is what fitting is. Only the
+  held-out number is evidence.
 
 The scale requirement is not a rule of thumb, and getting it wrong is silent.
-An earlier version of this tool read the bot's own PGNs, which on 127 games
-yielded 3,231 quiet positions — about 111 per parameter — and produced pure
-noise: run to convergence, held-out error *rose* to 0.1401, worse than not
-tuning at all, and the values were chess nonsense, with bishop below knight,
-outposts penalized and every passed-pawn bonus negative. Four splits gave
--3.1%, -6.2%, +0.0% and -17.8%.
+An earlier version read the bot's own PGNs: 127 games gave 3,231 positions,
+~111 per parameter, and produced nonsense — held-out error *rose*, bishop
+fitted below knight, outposts were penalized and every passed-pawn bonus went
+negative.
 
-The tempting conclusion from that is "collect more games", and it is the wrong
-one. Because the loader read PGNs, "this needs more data" quietly became "this
-needs more games played", turning a solved problem into days of waiting; and
-even a 600-game run (~15k positions) would still have been ~50x short of what
-the method wants. Texel's own paper used 8.8M positions from 64,000 games.
-Public labeled sets have existed for years. When a tool appears to need data
-that is not available, check what its loader can read before collecting any.
+The tempting fix is "collect more games", and it is the wrong one. Even 600
+games would have been ~50x short, while public labeled sets have existed for
+years — Texel's own paper used 8.8M positions. When a tool seems to need data
+that does not exist, check what its loader can read before collecting any.
 
-The default input is `quiet-labeled.epd` — 725,000 already-quiet positions
-labeled with game results, ~39 MB, unrelated to this engine's own games. It is
-not committed; fetch it once with:
+The default input is `quiet-labeled.epd`: 725,000 already-quiet labeled
+positions, ~39 MB, unrelated to this engine's games. Not committed; fetch it
+once with:
 
     curl -Lo ~/.local/share/pycheckmate/quiet-labeled.epd \\
       https://raw.githubusercontent.com/KierenP/ChessTrainingSets/master/quiet-labeled.epd
 
-Even so, treat the output as a hypothesis to be measured by real games, not as
-a result: applying these values is a behavior change, and `PIECE_VALUES` is
-shared with the search's static exchange evaluation, so it moves move ordering
-as well as scoring. That needs an SPRT, not a held-out error number.
+Treat the output as a hypothesis, not a result. Applying these values is a
+behaviour change, and `PIECE_VALUES` is shared with the search's static
+exchange evaluation, so it moves move ordering as well as scoring. That needs
+an SPRT, not a held-out error number.
 
 Reading the answer
 ------------------
 
-One fit is a draw from a distribution, not a measurement. Run three or four
-`--seed` values and compare: if they disagree about *which way* a parameter
-should move, the fit is learning noise no matter how good the error looks.
-Agreement across seeds is the bar a result has to clear.
+One fit is a draw from a distribution. Run three or four `--seed` values: if
+they disagree about *which way* a parameter should move, the fit is learning
+noise however good the error looks.
 
     printf '%s\\n' 1 2 3 4 | xargs -P 2 -I{} sh -c \\
       'PYTHONPATH=. uv run --no-project -p pypy3.11 python -m engine.tools.tune \\
          --seed {} > /tmp/tune-seed{}.log 2>&1'
 
-`-P 2` is the cap, and it is memory rather than cores that sets it — see the
-note on `DEFAULT_EPD_LIMIT`. Two seeds side by side halve the wall clock for
-the same reason a worker pool inside one fit would, and cost no code.
+`-P 2` is capped by memory, not cores — see `DEFAULT_EPD_LIMIT`.
 
 Usage
 -----
     PYTHONPATH=. uv run --no-project -p pypy3.11 python -m engine.tools.tune
 
-PyPy is worth the flag here: `evaluate()` is 2.25 us there against 20.1 us on
-CPython, and this loop does nothing else.
+PyPy earns the flag: `evaluate()` is 2.25 us there against 20.1 us on CPython,
+and this loop does nothing else.
 """
 import argparse
 import math
@@ -101,61 +88,44 @@ from typing import Callable
 from engine import eval as ev
 from engine.board import GameState
 
-# The public labeled set, kept beside the other generated data rather than in
-# the repo: it is 39 MB of someone else's positions.
+# Kept beside the other generated data, not in the repo: 39 MB of someone
+# else's positions.
 DEFAULT_EPD = os.path.expanduser(
     '~/.local/share/pycheckmate/quiet-labeled.epd')
 
-# How many EPD lines make one group for the train/validation split. Neighbouring
-# lines in these files come from the same game, so splitting whole blocks keeps
-# a game's correlated positions on one side of the cut. Only the two lines at a
-# block's edges can straddle a game, which at this size is noise.
+# EPD lines per group. Neighbouring lines come from the same game, so
+# splitting whole blocks keeps a game's correlated positions on one side of
+# the cut; only a block's two edge lines can straddle a game.
 EPD_BLOCK_SIZE = 512
 
-# Positions sampled by default, and the one number in this tool that is worth
-# getting right. The ceiling here is memory, not time: a `GameState` measures
-# 5.6 KB under PyPy (6.6 KB on CPython), so the full 725k file wants ~3.9 GB
-# while 200,000 costs ~1.1 GB and still gives ~5,100 training positions per
-# parameter. On an 8 GB machine that caps parallel seeds at two.
+# The one number here worth getting right, and memory caps it, not time: a
+# `GameState` is 5.6 KB under PyPy, so the full 725k file wants ~3.9 GB while
+# 200,000 costs ~1.1 GB and still gives ~5,100 positions per parameter. On an
+# 8 GB machine that caps parallel seeds at two.
 #
-# Swapping matters more than it looks, because it does not announce itself as
-# a memory problem — it announces itself as whatever was being timed. The SPRT
-# harness lost a whole run to it, reading two engines that had each overrun a
-# 60s clock by three minutes; and a paging machine loses a rated game
-# outright, which is worse than any amount of shallow search.
+# Swapping does not announce itself as a memory problem — it announces itself
+# as whatever was being timed. The SPRT harness lost a whole run to it.
 DEFAULT_EPD_LIMIT = 200_000
 
-# Fraction of *groups* held out. Groups, not positions: see the module docstring.
+# Fraction of *groups* held out — groups, not positions; see the docstring
 VALIDATION_FRACTION = 0.25
 
-# Seeded so a tuning run is reproducible and two runs can be compared.
+# Seeded, so a run is reproducible and two runs compare
 SPLIT_SEED = 20260722
 
 RESULT_SCORE = {'1-0': 1.0, '0-1': 0.0, '1/2-1/2': 0.5}
 
-# One unit of the train/validation split: positions that belong together, and
-# the result each one is labeled with. The results are per position rather than
-# per group because an EPD file labels every line separately — a block is a
-# proxy for "same game", not a guarantee of one.
+# One unit of the split: positions that belong together, with the result each
+# is labeled with. Results are per position because EPD labels every line
+# separately — a block is a proxy for "same game", not a guarantee.
 Group = tuple[list[GameState], list[float]]
 
 
 def sigmoid(score: float, k: float) -> float:
     """
-    Convert a centipawn score into a predicted win probability for White.
+    Centipawns -> predicted win probability for White, in [0, 1].
 
-    Parameters
-    ----------
-    score : float
-        Evaluation in centipawns, from White's perspective.
-    k : float
-        Scaling constant; larger means centipawns translate to certainty
-        faster.
-
-    Returns
-    -------
-    float
-        Predicted score in [0, 1].
+    Larger `k` turns centipawns into certainty faster.
     """
     return 1.0 / (1.0 + math.pow(10.0, -k * score / 400.0))
 
@@ -165,33 +135,26 @@ def load_epd(path: str, limit: int | None = DEFAULT_EPD_LIMIT,
     """
     Read a labeled EPD file into position groups.
 
-    The expected line is a FEN followed by the game result in EPD's `c9` field:
+    Each line is a FEN plus the game result in EPD's `c9` field:
 
         rn2kb1r/ppp1pp1p/... b KQkq - c9 "0-1";
 
-    These files carry only the first four FEN fields, which `GameState.from_fen`
-    already accepts — it defaults the half-move clock, and nothing here depends
-    on it because `evaluate()` is a pure function of the position.
+    These files carry only four FEN fields, which `GameState.from_fen` accepts;
+    the defaulted half-move clock does not matter, since `evaluate()` is a pure
+    function of the position.
 
-    Sampling takes every Nth *block* rather than every Nth line, and so keeps
-    two properties at once: blocks stay contiguous, so a game's positions are
-    not split across the train/validation cut, and the blocks taken are spread
-    across the whole file instead of being a prefix of it.
+    Sampling takes every Nth *block*, not every Nth line, which keeps blocks
+    contiguous — so a game is not split across the cut — while spreading the
+    sample over the whole file rather than a prefix.
 
     Parameters
     ----------
     path : str
-        Path to the `.epd` file.
     limit : int or None, optional
-        Approximate cap on positions returned. None reads the whole file, which
-        for a 725k-line set needs roughly 4.6 GB.
+        Approximate cap on positions. None reads the whole file, ~4.6 GB for
+        a 725k-line set.
     block_size : int, optional
         Lines per group.
-
-    Returns
-    -------
-    list of Group
-        Groups of positions with their per-position results.
     """
     with open(path, encoding='utf-8') as handle:
         lines = [line for line in handle if ' c9 ' in line]
@@ -199,12 +162,11 @@ def load_epd(path: str, limit: int | None = DEFAULT_EPD_LIMIT,
     blocks = [lines[i:i + block_size]
               for i in range(0, len(lines), block_size)]
     if limit is not None and limit < len(lines):
-        # Index the blocks we want directly rather than striding and then
-        # truncating. `blocks[::step][:wanted]` looks equivalent but is not:
-        # integer division always over-strides, so the `[:wanted]` cut throws
-        # away the tail the stride was there to reach. At the 200k default that
-        # left the last 17.6% of the file unreachable at *every* seed, because
-        # --seed only reshuffles blocks that were already selected.
+        # Index the wanted blocks directly rather than striding then
+        # truncating. `blocks[::step][:wanted]` looks equivalent and is not:
+        # integer division over-strides, so the cut discards the tail the
+        # stride was there to reach — at the default limit, the last 17.6% of
+        # the file, unreachable at *every* seed.
         wanted = max(1, limit // block_size)
         blocks = [blocks[i * len(blocks) // wanted] for i in range(wanted)]
 
@@ -220,7 +182,7 @@ def load_epd(path: str, limit: int | None = DEFAULT_EPD_LIMIT,
             try:
                 position = GameState.from_fen(fen)
             except (ValueError, KeyError, IndexError):
-                continue          # a malformed line is skipped, not fatal
+                continue          # a malformed line is skipped
             positions.append(position)
             results.append(RESULT_SCORE[result])
         if positions:
@@ -231,25 +193,18 @@ def load_epd(path: str, limit: int | None = DEFAULT_EPD_LIMIT,
 def mean_squared_error(positions: list[GameState], results: list[float],
                        k: float) -> float:
     """
-    Average squared error of the current evaluation over a position set.
+    Mean squared error of the current evaluation over a position set.
 
     Parameters
     ----------
     positions : list of GameState
-        Positions to score.
     results : list of float
         Game results aligned with `positions`, from White's perspective.
     k : float
-        Sigmoid scaling constant.
-
-    Returns
-    -------
-    float
-        Mean squared error.
+        Sigmoid scale.
     """
-    # The cache is keyed on the Zobrist key and knows nothing about the
-    # weights, so it must be dropped whenever they change. Cheaper to clear
-    # once per pass than to reason about staleness.
+    # The cache is keyed on the position and knows nothing about the weights,
+    # so it must be dropped whenever they change
     ev._EVAL_CACHE.clear()
     total = 0.0
     for position, result in zip(positions, results):
@@ -260,23 +215,10 @@ def mean_squared_error(positions: list[GameState], results: list[float],
 
 def fit_k(positions: list[GameState], results: list[float]) -> float:
     """
-    Find the sigmoid scale that best fits the *current* weights.
+    Fit the sigmoid scale to the *current* weights, by a coarse-then-fine scan.
 
-    Done before any weight is tuned, and never again: K decides how a
-    centipawn converts to a win probability, so re-fitting it mid-run would
-    move the target the weights are being fitted against.
-
-    Parameters
-    ----------
-    positions : list of GameState
-        Training positions.
-    results : list of float
-        Their game results.
-
-    Returns
-    -------
-    float
-        The best K found by a coarse-then-fine scan.
+    Done once, before any weight is tuned: re-fitting K mid-run would move the
+    target the weights are being fitted against.
     """
     best_k, best_error = 1.0, float('inf')
     for k in [x / 100.0 for x in range(20, 300, 10)]:
@@ -296,21 +238,16 @@ class Parameter:
     """
     One tunable number, with the plumbing to read and write it.
 
-    Some of the evaluation's constants are plain module-level ints and some
-    live inside tuples (mobility by piece type, the passed-pawn ladder by
-    rank). A uniform getter/setter pair keeps the search loop from caring
-    which.
+    Some constants are module-level ints and some live inside tuples; a
+    uniform getter/setter pair keeps the descent from caring which.
 
     Attributes
     ----------
     name : str
-        Human-readable label, used in the report.
-    get : callable
-        Returns the current value.
-    set : callable
-        Writes a new value.
+        Label used in the report.
+    get, set : callable
     step : int
-        Initial step size for the coordinate descent.
+        Initial step size for the descent.
     """
 
     def __init__(self, name: str, get: Callable[[], int],
@@ -322,21 +259,7 @@ class Parameter:
 
 
 def _scalar(name: str, step: int = 8) -> Parameter:
-    """
-    Build a Parameter for a plain module-level constant in `engine.eval`.
-
-    Parameters
-    ----------
-    name : str
-        Attribute name on the eval module.
-    step : int, optional
-        Initial step size.
-
-    Returns
-    -------
-    Parameter
-        The wrapped parameter.
-    """
+    """Wrap a plain module-level constant of `engine.eval`."""
     return Parameter(name,
                      lambda: getattr(ev, name),
                      lambda v: setattr(ev, name, v),
@@ -344,23 +267,7 @@ def _scalar(name: str, step: int = 8) -> Parameter:
 
 
 def _element(name: str, index: int, step: int = 8) -> Parameter:
-    """
-    Build a Parameter for one slot of a tuple constant in `engine.eval`.
-
-    Parameters
-    ----------
-    name : str
-        Attribute name of the tuple on the eval module.
-    index : int
-        Which slot to tune.
-    step : int, optional
-        Initial step size.
-
-    Returns
-    -------
-    Parameter
-        The wrapped parameter.
-    """
+    """Wrap one slot of a tuple constant of `engine.eval`."""
     def get() -> int:
         return getattr(ev, name)[index]
 
@@ -374,21 +281,14 @@ def _element(name: str, index: int, step: int = 8) -> Parameter:
 
 def parameters() -> list[Parameter]:
     """
-    The set of constants this tool fits.
+    The constants this tool fits, in a stable order.
 
-    Piece-square tables are deliberately excluded. They are 384 more numbers,
-    and a set this size cannot support fitting them — the tables would simply
-    memorize the training positions. The scalars below are the terms whose
-    values were guessed outright.
+    Piece-square tables are excluded: 384 more numbers that a set this size
+    would only memorize. What is left are the terms that were guessed outright.
 
-    `PIECE_VALUES` is included, but only for the four pieces, and it is shared
-    with static exchange evaluation in the search: changing it moves move
-    ordering as well as scoring.
-
-    Returns
-    -------
-    list of Parameter
-        Parameters to fit, in a stable order.
+    `PIECE_VALUES` is included for the four pieces, and is shared with the
+    search's static exchange evaluation — changing it moves move ordering as
+    well as scoring.
     """
     params = [
         _element('PIECE_VALUES', 2, step=10),   # knight
@@ -419,35 +319,31 @@ def tune(train: tuple[list[GameState], list[float]],
     """
     Coordinate descent over the parameter set.
 
-    Each round tries every parameter up and down by its step size, keeping a
-    move only if it lowers *training* error. When a full round changes
-    nothing, the step sizes halve; when they reach zero, the fit is done.
+    Each round tries every parameter up and down by its step, keeping a move
+    only if it lowers *training* error. A round that changes nothing halves
+    the steps; at zero the fit is done.
 
-    Validation error is measured and reported each round but never steers the
-    search — that is what makes it evidence rather than another thing being
-    fitted.
+    Validation error is measured and reported every round but never steers the
+    search, which is what makes it evidence rather than another thing fitted.
 
     Parameters
     ----------
-    train : tuple
-        Training positions and their results.
-    valid : tuple
-        Held-out positions and their results.
+    train, valid : tuple
+        Training and held-out positions with their results.
     k : float
         Sigmoid scale, already fitted.
     max_rounds : int
-        Safety cap on rounds.
+        Safety cap.
 
     Returns
     -------
     list of (str, int, int)
-        Name, original value and fitted value for every parameter that moved.
+        Name, original and fitted value, for every parameter that moved.
     """
     params = parameters()
     if only is not None:
-        # Fit a single named parameter, holding the rest at their current
-        # (already-validated) values — so a newly added term can be fit without
-        # re-opening constants a previous run already settled.
+        # Fit one parameter, holding the rest at their already-validated
+        # values, so a new term can be fitted without re-opening settled ones
         params = [p for p in params if p.name == only]
         if not params:
             raise SystemExit(f'--only {only!r} matches no parameter')
@@ -456,10 +352,9 @@ def tune(train: tuple[list[GameState], list[float]],
 
     best = mean_squared_error(*train, k)
     best_valid = mean_squared_error(*valid, k)
-    # Early stopping. Training error falls forever — that is what fitting is —
-    # so the fit is kept at its best *held-out* point, not its last one. On
-    # this dataset that distinction is the whole result: run to convergence
-    # and validation error ends up worse than never having tuned.
+    # Early stopping. Training error falls forever, so the fit is kept at its
+    # best *held-out* point, not its last one — on this dataset that
+    # distinction is the whole result.
     best_snapshot = {p.name: p.get() for p in params}
     print(f'  start   train {best:.6f}   valid {best_valid:.6f}')
 
@@ -490,7 +385,7 @@ def tune(train: tuple[list[GameState], list[float]],
                 break
             steps = {name: s // 2 for name, s in steps.items()}
 
-    # Roll back to the best held-out point.
+    # Roll back to the best held-out point
     for param in params:
         param.set(best_snapshot[param.name])
     print(f'  kept the round with valid {best_valid:.6f} '
@@ -501,13 +396,7 @@ def tune(train: tuple[list[GameState], list[float]],
 
 
 def main() -> None:
-    """
-    Load games, fit K, run the descent, and report.
-
-    Returns
-    -------
-    None
-    """
+    """Load positions, fit K, run the descent, and report."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--epd', default=DEFAULT_EPD,
                         help='labeled EPD file to fit on (the default input)')
@@ -530,8 +419,8 @@ def main() -> None:
               file=sys.stderr)
         raise SystemExit(1)
     print(f'reading positions from {args.epd}')
-    # 0 means "no cap", which is the only way the command line can reach
-    # load_epd's limit=None. Read the memory note on DEFAULT_EPD_LIMIT first.
+    # 0 means no cap, the only way the command line reaches limit=None. Read
+    # the memory note on DEFAULT_EPD_LIMIT first.
     groups = load_epd(args.epd, args.limit or None)
     if not groups:
         print('no usable positions found', file=sys.stderr)
@@ -552,10 +441,9 @@ def main() -> None:
 
     train = flatten(shuffled[:cut])
     valid = flatten(shuffled[cut:])
-    # A --limit small enough to yield one group puts every position on one
-    # side of the cut, and the empty side divides by zero inside
-    # `mean_squared_error`. That is exactly what a smoke run asks for, so say
-    # what to change instead of raising ZeroDivisionError from three frames in.
+    # One group puts every position on one side of the cut, and the empty side
+    # divides by zero inside `mean_squared_error`. A smoke run asks for exactly
+    # that, so say what to change instead of raising from three frames in.
     if not train[0] or not valid[0]:
         print(f'only {len(groups)} group(s) — too few to split; raise --limit',
               file=sys.stderr)

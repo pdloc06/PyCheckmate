@@ -1,22 +1,18 @@
 """
 Static evaluation: scoring a position without searching it.
 
-`evaluate()` answers "how good is this position, right now, for White" — the
-sign convention is always White's perspective, and the search flips it for
-Black. It is material plus piece-square tables, plus the positional terms
-below: mobility, pawn structure, rook activity, bishop and knight quality,
-king shelter, king-attacker pressure, and a mop-up term for converting won
-pawnless endgames.
+`evaluate()` answers "how good is this position for White, right now". The
+sign is always from White's perspective; the search flips it for Black. It is
+material plus piece-square tables, plus mobility, pawn structure, rook
+activity, bishop and knight quality, king shelter, king-attacker pressure, and
+a mop-up term for converting won pawnless endgames.
 
-The evaluation is a *pure function of the position*, and `_EVAL_CACHE` depends
-on that being true. It is keyed on the Zobrist key alone, so anything that
-varies independently of the pieces on the board must not be folded in here.
-The 50-move clock is the live example: it is not part of the Zobrist key, so
-fading a score toward a draw as that clock runs down happens in the search
-(`search._fade_toward_draw`), never in this module.
+`evaluate()` must stay a pure function of the position, because `_EVAL_CACHE`
+is keyed on the Zobrist key alone. Anything that varies independently of the
+pieces belongs in the search — the 50-move clock is the live example, faded
+toward a draw by `search._fade_toward_draw`.
 
-This module imports from `engine.board` and nothing else in the engine. The
-search depends on it; it must never depend on the search.
+Imports from `engine.board` and nothing else in the engine.
 """
 from engine.board import (
     ALL_DIRECTIONS, BISHOP, BP, DIAGONAL_DIRECTIONS, EMPTY,
@@ -24,20 +20,16 @@ from engine.board import (
     PAWN, PIECE_TYPE, QUEEN, ROOK, WP,
 )
 
-# Evaluation cache: zobrist_key -> static score. The search revisits the same
-# position many times (transpositions, aspiration re-searches, quiescence
-# stand-pats), and the static evaluation is a pure function of the position —
-# so each position only ever needs the full 64-square scan once. Unlike the
-# transposition table there is nothing to invalidate: a position's static
-# score never changes, so the cache safely persists across searches and is
-# simply rebuilt when it grows past its bound (entries are ints, so the bound
-# keeps it well under the TT's footprint).
+# zobrist_key -> static score. The search revisits positions constantly
+# (transpositions, re-searches, stand-pats) and the score never changes, so
+# each position pays for the 64-square scan once. Nothing to invalidate:
+# the cache outlives a search and is simply cleared when it grows too big.
 _EVAL_CACHE: dict[int, int] = {}
 _EVAL_CACHE_MAX = 1_000_000
 
 # --- Evaluation constants ---
-# Indexed by the integer piece code (1-12); both colours share a value. Index 0
-# (empty) and the kings (6, 12) are 0 so material scans can add unconditionally.
+# Indexed by piece code (1-12); colours share a value. Empty and the kings are
+# 0 so material scans can add unconditionally.
 PIECE_VALUES: tuple[int, ...] = (
     0, 100, 320, 330, 500, 900, 0,   # empty, wP wN wB wR wQ wK
        100, 320, 330, 500, 900, 0,   # bP bN bB bR bQ bK
@@ -48,55 +40,41 @@ MATE_THRESHOLD = 90_000  # Scores beyond this are "mate in N" scores
 DRAW_SCORE = 0
 
 # --- Positional evaluation terms ---
-# Two bishops cover both square colors; the pair is worth a few tenths of a
-# pawn beyond the pieces' individual values.
+# Two bishops cover both square colours, which is worth more than the sum.
 BISHOP_PAIR_BONUS = 46
 
 # --- Piece quality -----------------------------------------------------
-# Without these terms the evaluation understands pawns and rooks but knows
-# almost nothing about knights and bishops beyond mobility and a pair bonus.
-# That is a blind spot rather than a missing refinement: a rated loss turned on
-# scoring a bishop-vs-knight endgame move at +37 that Stockfish put ~200cp the
-# other way.
+# Without these, the evaluation knows nothing about minor pieces beyond
+# mobility and the pair bonus.
 #
-# A bishop is "bad" in proportion to how many of its *own* pawns sit on the
-# squares it can never leave — they block its diagonals and cannot be defended
-# by it. Counting own pawns on the bishop's colour is the standard cheap
-# formulation. The penalty is per pawn, so a bishop behind a fixed five-pawn
-# chain is heavily discounted while one on an open board is untouched.
+# A bishop is "bad" in proportion to how many of its own pawns sit on its
+# square colour: they block its diagonals and it can never defend them.
+# Charged per pawn, so a bishop behind a fixed chain is heavily discounted.
 BAD_BISHOP_PENALTY = 6
 
-# A knight is strongest on a square the enemy can never challenge with a pawn,
-# defended by a friendly pawn. Nimzowitsch's original definition also wanted a
-# half-open file; engines generally drop that and keep "advanced, defended,
-# pawn-safe", which is what this does. The bonus is deliberately smaller than
-# the outpost's reputation suggests: it stacks with the piece-square tables,
-# which already reward advanced central knights.
+# An outpost is a square that is advanced, defended by a friendly pawn, and
+# unreachable by any enemy pawn. The bonus is smaller than the term's
+# reputation because it stacks with the PST, which already likes advanced
+# central knights.
 KNIGHT_OUTPOST_BONUS = 26
-# Rows (from White's view, row 0 = rank 8) where an outpost is worth scoring.
-# Rank 4-6 for White is rows 4-2; anything further back is not an outpost, and
-# rank 7+ is usually a tactical accident rather than a stable square.
+# Rows worth scoring (White's view, row 0 = rank 8): ranks 4-6. Further back
+# is not an outpost; rank 7+ is usually a tactical accident.
 OUTPOST_ROWS_WHITE = (2, 3, 4)
 OUTPOST_ROWS_BLACK = (3, 4, 5)
 
-# Rook activity: rooks earn their keep on files the pawns have vacated. A
-# semi-open file (own pawns gone) gives the rook targets; a fully open file
-# gives it the whole board; the 7th rank attacks the enemy's pawn line and
-# boxes in the king. Without these terms the engine has no reason to prefer any
-# of that, and shuffles its rooks along the back rank while it is squeezed.
+# Rook activity. Semi-open file (own pawns gone) gives targets, open file
+# gives the whole board, the 7th rank hits the pawn line and boxes the king.
+# Without these the engine shuffles rooks on the back rank while it is
+# squeezed.
 ROOK_SEMI_OPEN_FILE_BONUS = 18
 ROOK_OPEN_FILE_BONUS = 16
 ROOK_ON_SEVENTH_BONUS = 8
 
-# Mobility: a small bonus per square a piece can move to or capture on.
-# Reviewing 12 losses showed the engine losing by grind — slightly passive
-# pieces on every move rather than tactical mistakes — and mobility is the
-# classic cure: cramped positions score worse, so the search starts preferring
-# moves that give its pieces room and deny the opponent's.
-# Indexed by piece type. Knights gain most per square (eight is their whole
-# world), queens least (their raw counts are huge and mostly noise); pawns
-# score zero (their "mobility" is structure, handled above) and so do kings
-# (freedom to wander is not a middlegame asset).
+# Mobility: a small bonus per square a piece can move to or capture on. The
+# cure for losing by grind — cramped positions score worse, so the search
+# prefers moves that give its own pieces room and deny the opponent's.
+# Knights gain most per square (eight is their whole world); pawns and kings
+# score nothing, since neither kind of freedom is an asset here.
 MOBILITY_BONUS = (0, 0, 1, 4, 4, 4, 0)
 MOBILITY_DIRECTIONS: dict[int, tuple[tuple[int, int], ...]] = {
     BISHOP: DIAGONAL_DIRECTIONS,
@@ -108,11 +86,9 @@ MOBILITY_DIRECTIONS: dict[int, tuple[tuple[int, int], ...]] = {
 def _rays_from(row: int, col: int, directions: tuple[tuple[int, int], ...]
                ) -> tuple[tuple[tuple[int, int], ...], ...]:
     """
-    List the on-board squares along each ray leaving (row, col).
-
-    Returns one tuple of squares per direction, in order walking outward.
-    Rays that leave the board immediately are dropped, so a caller iterating
-    the result never handles an empty ray.
+    The on-board squares along each ray leaving (row, col), outward. Rays
+    that leave the board immediately are dropped, so callers never see an
+    empty ray.
     """
     rays = []
     for dr, dc in directions:
@@ -127,14 +103,10 @@ def _rays_from(row: int, col: int, directions: tuple[tuple[int, int], ...]
     return tuple(rays)
 
 
-# Precomputed ray and knight-hop targets for the mobility scan. Mobility is
-# the single most expensive term in `evaluate` — a profile of a depth-6 search
-# put `_mobility` at 14% of *total* search time, called once per non-pawn
-# piece per evaluation — and almost all of that cost was the bounds test
-# `0 <= r <= 7 and 0 <= c <= 7` re-evaluated at every step of every ray. The
-# board's geometry never changes, so those squares can be enumerated once at
-# import and simply walked afterwards. Purely an optimization: the squares
-# visited, and therefore every score, are identical.
+# Precomputed rays and knight hops for the mobility scan, which is the most
+# expensive term here (~14% of search time). Almost all of that was the bounds
+# test at every ray step, so the squares are enumerated once at import.
+# Purely an optimization — identical squares, identical scores.
 _MOBILITY_RAYS: dict[int, tuple[tuple[tuple[tuple[tuple[int, int], ...], ...], ...], ...]] = {
     piece_type: tuple(
         tuple(_rays_from(row, col, directions) for col in range(8))
@@ -151,101 +123,69 @@ _KNIGHT_TARGETS: tuple[tuple[tuple[tuple[int, int], ...], ...], ...] = tuple(
     for row in range(8)
 )
 
-# Pawn-structure penalties. Doubled pawns blockade each other and
-# can't create passers; isolated pawns have no pawn that can ever defend
-# them, so they tie a piece to the job. Each is charged per offending pawn
-# beyond the first / per isolated pawn.
+# Doubled pawns blockade each other and cannot make passers; isolated pawns
+# can never be defended by a pawn, so they tie a piece down.
 DOUBLED_PAWN_PENALTY = 11
 ISOLATED_PAWN_PENALTY = 12
-# Passed-pawn bonus indexed by the pawn's row from White's perspective
-# (row 1 = one step from promotion; rows 0 and 7 can't hold a pawn).
-# Black pawns index with the mirrored row, matching the PST convention.
+# Indexed by row from White's view (row 1 = one step from promotion). Black
+# indexes with the mirrored row, matching the PST convention.
 PASSED_PAWN_BONUS = (0, 56, 16, -14, -18, -12, -6, 0)
 # Per-pawn bonus for pawns sheltering the king (middlegame only)
 KING_SHIELD_BONUS = 20
-# King-attacker pressure (middlegame only). For each of the up-to-eight squares
-# ringing a king that the enemy attacks, danger accrues; the penalty is that
-# count *squared* times this weight, so several attackers massing on the king
-# hurt far more than the same attackers scattered. That is the blind spot the
-# game record exposed: the engine grabbed pawns while an enemy queen, minor and
-# rook assembled against its king. Squared rather than linear, because a mating
-# attack is a threshold phenomenon and not a sum of independent threats.
-# Texel-fitted to 7 (`tune.py --only KING_ATTACKER_WEIGHT`), which improved
-# held-out error — the data wanted a stronger weight than the hand-set 3 it
-# started from.
+# King-attacker pressure (middlegame only). Count the ring squares around a
+# king that the enemy attacks; the penalty is that count *squared* times this
+# weight, so attackers massing hurt far more than the same attackers
+# scattered. Squared because a mating attack is a threshold, not a sum of
+# independent threats. Texel-fitted from a hand-set 3.
 #
-# Cost: `_king_zone_attack_count` takes ~17% NPS on a queens-on bench, down
-# from ~34% for the naive form of eight per-square `is_square_attacked` calls.
-# Scanning outward from the attackers once, with an alignment pre-filter and a
-# prebuilt ring set, roughly halved it. What remains is the price of computing
-# king-ring attacks on a list-of-lists board; a bitboard representation would
-# make it nearly free. The next cheap step, if the NPS ever has to come down
-# again, is encoding squares as ints to drop the per-step tuple allocation.
+# Not cheap: `_king_zone_attack_count` is ~17% of NPS with queens on, halved
+# from the naive "ask each ring square if it is attacked" form. Most of what
+# remains is the list-of-lists board; bitboards would make it nearly free.
 KING_ATTACKER_WEIGHT = 7
 
 # --- Mop-up: converting a won pawnless endgame ---------------------------
-# Material plus piece-square tables is *flat* in K+Q vs K: every queen move
-# that keeps the queen safe scores the same, so the search has no reason to
-# prefer the one that shrinks the enemy king's box. `_root_rng` then shuffles
-# among the equal-scored moves and the engine wanders until the 50-move rule
-# takes the win away, which reads from the outside as the engine playing
-# random moves into a draw against a weaker opponent.
+# Material plus PST is *flat* in K+Q vs K — every safe queen move scores the
+# same — so the search has no reason to shrink the enemy king's box, shuffles
+# among equal moves, and drifts into the 50-move rule.
 #
-# The classical cure is two terms, and neither is about the position being
-# good; they are about making *progress* measurable. Drive the losing king to
-# the edge (it is mated at the rim, never in the center) and walk the winning
-# king towards it (almost every basic mate needs the king's help).
+# The classical cure is two terms that make *progress* measurable rather than
+# the position good: drive the losing king to the edge (it is mated at the
+# rim) and walk the winning king toward it (basic mates need the king).
 #
-# Weights are in tenths so the term stays integer. They were *measured*, not
-# taken from the textbook: the classic 4.7/1.6 pairing is too quiet against
-# this evaluation's other endgame terms (mobility and KING_END_PST are both
-# live here), and at 4.7/1.6 K+R vs K still failed to convert 1 run in 12.
-# Playing each endgame out over 20 seeded root shuffles:
-#
-#   corner/prox   K+Q vs K            K+R vs K
-#   4.7 / 1.6     12/12  med 47       11/12  med 73
-#   8.0 / 1.6     20/20  med 19 max 51    20/20  med 29 max 47
-#   12.0 / 3.0    20/20  med 19 max 41    20/20  med 29 max 29
-#
-# 12.0/3.0 wins on the number that matters — the *worst* case, since the
-# 50-move rule is a hard cap and a median says nothing about the run that
-# loses the win. The ceiling is 12*6 + 3*13 = ~111cp, which is loud enough to
-# steer a flat position but still nowhere near the 400cp the gate already
-# requires, so it can never argue with material.
+# Weights are in tenths, and were measured rather than taken from the
+# textbook. The classic 4.7/1.6 is too quiet next to this evaluation's other
+# endgame terms and leaves K+R vs K unconverted about 1 run in 12; 12.0/3.0
+# converts 20/20 in both K+Q and K+R and, more importantly, halves the *worst*
+# case. Its ceiling is ~111cp, well under the 400cp gate below, so it can
+# never argue with material.
 MOPUP_CORNER_WEIGHT = 120         # per unit of the losing king's center distance
 MOPUP_KING_PROXIMITY_WEIGHT = 30  # per unit the kings are closer than 14 apart
 
-# Only chase when the advantage is actually mateable. A lone bishop or knight
-# cannot mate, and B-vs-N is dead drawn — chasing there would spend the
-# 50-move clock on a position that has no win in it. A rook's worth is the
-# natural floor: it admits K+R, K+Q and K+B+N, and excludes the rest.
+# Only chase when the advantage is mateable: a lone minor cannot mate, and
+# chasing there burns the 50-move clock on a drawn position. A rook's worth is
+# the natural floor — it admits K+R, K+Q and K+B+N and excludes the rest.
 MOPUP_MIN_ADVANTAGE = 400
 
-# Center-manhattan distance: 0 on the four middle squares, 6 in the corners.
-# The losing king's mate chances shrink as this grows, which is exactly the
-# gradient the search is missing.
+# Center-manhattan distance: 0 on the middle four squares, 6 in the corners —
+# exactly the gradient the flat evaluation is missing.
 _CENTER_MANHATTAN: tuple[tuple[int, ...], ...] = tuple(
     tuple(max(3 - row, row - 4) + max(3 - col, col - 4) for col in range(8))
     for row in range(8)
 )
 
 # --- K+B+N vs K, the one mate that needs its own map ---------------------
-# Every other basic mate works against *any* corner, which is why the
-# symmetric table above is enough for them. Bishop and knight is the
-# exception: the bishop only ever controls one square color, so the mate
-# only exists in the two corners of that color. Driving the king to the
-# wrong corner is not a slower win, it is no win at all — the king walks out
-# — so this case needs a table that knows which corner it is aiming for.
+# Every other basic mate works against any corner, so the symmetric table
+# above suffices. Not this one: the bishop controls one square colour, so the
+# mate exists only in the two corners of that colour. The wrong corner is not
+# a slower win but no win at all — the king walks out.
 #
-# The gradient is Stockfish's `PushToCorners`, copied rather than invented.
-# A corner-distance formula sounds like it should work and does not: the
-# useful gradient also has to pull along the a1-h8 diagonal the bishop
-# travels, which is why d4 and e5 score above e4 and d5 here. Getting that
-# shape right by hand is exactly the kind of tuning that is already solved.
+# The gradient is Stockfish's `PushToCorners`, copied rather than invented. A
+# plain corner-distance formula fails, because the gradient must also pull
+# along the a1-h8 diagonal the bishop travels — which is why d4 and e5 score
+# above e4 and d5.
 #
-# Indexed the way Stockfish indexes it, a1 = 0 through h8 = 63, and peaking
-# at a1 and h8 — both dark. A light-squared bishop mirrors the file, which
-# maps those peaks onto h1 and a8.
+# Indexed a1 = 0 through h8 = 63, peaking at a1 and h8 (both dark). A
+# light-squared bishop mirrors the file, moving the peaks to h1 and a8.
 _PUSH_TO_CORNERS: tuple[int, ...] = (
     6400, 6080, 5760, 5440, 5120, 4800, 4480, 4160,
     6080, 5760, 5440, 5120, 4800, 4480, 4160, 4480,
@@ -258,58 +198,38 @@ _PUSH_TO_CORNERS: tuple[int, ...] = (
 )
 _PUSH_MIN, _PUSH_RANGE = 3520, 6400 - 3520
 
-# Weight in tenths, matching the mop-up terms above. This one is allowed to
-# be far louder than they are: in K+B+N vs K there is no other gradient at
-# all to compete with, and the mate needs ~33 moves of accurate play against
-# a 50-move budget, so a timid pull simply runs out the clock.
+# Weight in tenths. Far louder than the mop-up terms above, deliberately: in
+# K+B+N vs K nothing else competes with it, and the mate needs ~33 accurate
+# moves against a 50-move budget, so a timid pull runs out the clock.
 #
-# Known limitation, measured rather than assumed: this table makes K+B+N vs K
-# *better* but still does not convert it reliably. Playing the mate out from
-# a standard start, over independent root-shuffle seeds:
-#
-#   depth 4    never converts
-#   depth 6    never converts, even given 110 moves
-#   depth 8    4 of 6 seeds, one of those landing on ply 99 of 100
-#   depth 10   3 of 3 on one set of seeds, but a fourth seed hit the 50-move
-#              rule exactly — so "reliable at depth 10" is not supported
-#
-# What the table does fix is the direction: before it, the symmetric mop-up
-# happily parked the king in a corner the bishop cannot cover, which is not a
-# slow win but no win at all. Now the king is driven to a corner the bishop
-# controls, and the mate arrives some of the time instead of none of it.
-#
-# Finishing it properly needs the actual technique (the W-maneuver), which is
-# a special-case driver rather than an evaluation term — a gradient cannot
-# express "triangulate here". Left undone deliberately: K+B+N did not occur
-# once in the 101 recorded games, and lichess-bot answers 4-piece endings from
-# the online tablebase (`online_egtb`, max_pieces 8) whenever it has more than
-# 20 seconds on the clock, so the engine is rarely asked this question at all.
+# Known limitation, measured: this fixes the *direction* but still does not
+# convert reliably. Depths 4 and 6 never mate; depth 8 manages 4 of 6 seeds;
+# depth 10 gets close but one seed still hit the 50-move rule. Finishing it
+# needs the W-maneuver, which is a special-case driver rather than an
+# evaluation term — a gradient cannot express "triangulate here". Left undone:
+# lichess-bot answers such endings from the online tablebase anyway.
 KBNK_CORNER_WEIGHT = 3000
 
-# Total non-pawn material that identifies K+B+N exactly. With no pawns on the
-# board 650 can only be one bishop plus one knight — two bishops make 660,
-# two knights 640, and a rook 500.
+# Identifies K+B+N exactly: with no pawns, 650 can only be bishop + knight
+# (two bishops make 660, two knights 640, a rook 500).
 KBNK_MATERIAL = 650
 
 
 def _build_kbnk_pull(weight: int) -> tuple[tuple[tuple[int, ...], ...], ...]:
     """
-    Precompute the corner pull for both bishop colors, in tenths of a pawn.
-
-    Baked into a table at import so the hot path is a plain lookup rather
-    than a rescale. Exposed as a function purely so a tuning run can rebuild
-    it at a different weight.
+    Precompute the corner pull for both bishop colours, in tenths of a pawn,
+    so the hot path is a lookup. A function only so tuning can rebuild it.
 
     Parameters
     ----------
     weight : int
-        Value in tenths of a centipawn to award at the best corner.
+        Tenths of a centipawn to award at the best corner.
 
     Returns
     -------
     tuple
-        Indexed `[bishop_square_color][row][col]`, where square color is
-        `(row + col) & 1` — 1 being the dark color the raw table peaks on.
+        Indexed `[bishop_square_colour][row][col]`, colour being
+        `(row + col) & 1` — 1 is the dark colour the raw table peaks on.
     """
     return tuple(
         tuple(
@@ -326,9 +246,8 @@ def _build_kbnk_pull(weight: int) -> tuple[tuple[tuple[int, ...], ...], ...]:
 
 _KBNK_PULL = _build_kbnk_pull(KBNK_CORNER_WEIGHT)
 
-# Piece-square tables (white's perspective, row 0 = rank 8).
-# Values follow Tomasz Michniewski's "Simplified Evaluation Function".
-# Black uses the same tables mirrored vertically (row -> 7 - row).
+# Piece-square tables, White's perspective, row 0 = rank 8. Values from
+# Michniewski's "Simplified Evaluation Function". Black mirrors (row -> 7-row).
 PST: dict[int, tuple[tuple[int, ...], ...]] = {
     PAWN: (
         (0, 0, 0, 0, 0, 0, 0, 0),
@@ -404,29 +323,28 @@ KING_END_PST: tuple[tuple[int, ...], ...] = (
     (-50, -30, -30, -30, -30, -30, -30, -50),
 )
 
-# Tapered evaluation: instead of one hard "now it's an endgame"
-# switch, phase-dependent terms blend smoothly between their middlegame and
-# endgame values as pieces come off. The phase is the fraction of non-pawn
-# material still on the board, scaled to 0-256 (256 = everything still on;
-# integer arithmetic so the hot loop never touches floats). A hard threshold
-# makes the eval jump discontinuously when one exchange crosses it — the
-# search then sees phantom score swings for trades that change nothing.
+# Tapered evaluation: phase-dependent terms blend between middlegame and
+# endgame values as pieces come off, instead of flipping at a threshold.
+# Phase is the fraction of non-pawn material left, scaled to 0-256 (integers,
+# so the hot loop never touches floats). A hard threshold would make the score
+# jump when one exchange crosses it, showing the search phantom swings for
+# trades that change nothing.
 PHASE_MAX = 256
-# Both sides' full non-pawn complement: 2 each of N/B/R plus a queen, twice.
+# Both sides' full non-pawn complement.
 PHASE_MATERIAL_MAX = 2 * (2 * 320 + 2 * 330 + 2 * 500 + 900)
 
-# Passed pawns promote in endgames; with heavy pieces still on, the same
-# passer is often just a target. PASSED_PAWN_BONUS (above) serves as the
-# middlegame column; this endgame column raises the stakes by half again.
+# A passer promotes in an endgame but is often just a target with heavy
+# pieces on. PASSED_PAWN_BONUS is the middlegame column; this is the endgame
+# one.
 PASSED_PAWN_BONUS_END = (0, 172, 128, 59, 29, 6, -1, 0)
 
 
 def _has_major_material(gs: GameState) -> bool:
     """
-    Check whether the side to move still owns a non-pawn, non-king piece.
+    Does the side to move still own a piece that is not a pawn or the king?
 
-    Null-move pruning is unsound in pawn-only endings (zugzwang positions),
-    so the search disables it when this returns False.
+    Null-move pruning is unsound in pawn-only endings (zugzwang), so the
+    search disables it when this is False.
     """
     board = gs.board
     pieces = gs.white_pieces if gs.white_to_move else gs.black_pieces
@@ -438,41 +356,37 @@ def _has_major_material(gs: GameState) -> bool:
 
 def evaluate(gs: GameState) -> int:
     """
-    Static evaluation of the position from White's perspective.
+    Static evaluation of the position, from White's perspective.
 
-    Combines raw material with piece-square table bonuses, plus the positional
-    refinements: a bishop-pair bonus, passed-pawn bonuses that grow as the pawn
-    advances, a king pawn-shield bonus, a hard zero for positions where neither
-    side has enough material to mate, rook bonuses on semi-open/open files and
-    the 7th rank, and doubled/isolated pawn penalties. Phase-sensitive terms (king tables, passed pawns, the pawn
-    shield) are *tapered*: blended between middlegame and endgame values by
-    the fraction of non-pawn material remaining, so no single exchange can
-    step the score discontinuously.
+    Material and piece-square tables, plus the positional terms: bishop pair,
+    bad bishops, knight outposts, mobility, doubled/isolated pawns, passed
+    pawns, rook files and the 7th rank, king shelter, king-attacker pressure,
+    mop-up, and a hard zero on insufficient material. Phase-sensitive terms
+    are tapered between middlegame and endgame values, so no single exchange
+    steps the score.
 
-    Results are memoized in `_EVAL_CACHE` by Zobrist key: the search visits
-    the same position many times over, and the static score of a position
-    never changes, so the full scan below runs at most once per position.
+    Memoized in `_EVAL_CACHE` by Zobrist key, so each position pays for the
+    scan once.
 
     Parameters
     ----------
     gs : GameState
-        The game state to evaluate. Checkmate/stalemate are handled by the
-        search (which sees the empty move list), not here.
+        The position. Checkmate and stalemate are the search's business — it
+        sees the empty move list — not this function's.
 
     Returns
     -------
     int
-        Positive scores favor White, negative favor Black (centipawns).
+        Centipawns; positive favors White.
     """
-    # A position's static score is immutable, so the Zobrist key can answer
-    # for it forever. Hits skip the entire scan below.
+    # The score never changes, so a cache hit answers forever
     key = gs.zobrist_key
     cached = _EVAL_CACHE.get(key)
     if cached is not None:
         return cached
 
-    # Dead-drawn material scores exactly zero. The piece-count guard keeps
-    # this from costing anything in normal positions.
+    # Dead-drawn material is exactly zero. The piece-count guard keeps this
+    # free in normal positions.
     if len(gs.white_pieces) + len(gs.black_pieces) <= 4 and _insufficient_material(gs):
         if len(_EVAL_CACHE) >= _EVAL_CACHE_MAX:
             _EVAL_CACHE.clear()
@@ -484,34 +398,30 @@ def evaluate(gs: GameState) -> int:
     non_pawn_material = 0
     white_bishops = 0
     black_bishops = 0
-    # Whether each side still has a queen — the king-attacker term below only
-    # fires against a side whose enemy has one, since a mating attack without a
-    # queen is vanishingly rare at this strength and the ring scan is not free.
+    # The king-attacker term below only fires against a side whose enemy has a
+    # queen: a mating attack without one is rare and the ring scan is not free.
     white_queen = False
     black_queen = False
     white_pawns: list[tuple[int, int]] = []
     black_pawns: list[tuple[int, int]] = []
-    # Per-file extremes of each side's pawns, used for the passed-pawn test.
-    # Indexed by col + 1 with sentinel columns on both edges so a pawn's
-    # neighbor files never need bounds checks. A white pawn is passed when no
-    # black pawn sits ahead of it (lower row) on its own or adjacent files —
-    # i.e. the black minimum row on those files is not below the pawn's row.
+    # Per-file pawn extremes, for the passed-pawn test. Indexed col + 1 with
+    # sentinel edge columns, so neighbour-file lookups need no bounds checks.
+    # A white pawn is passed when no black pawn sits ahead of it (lower row)
+    # on its own or an adjacent file.
     white_max_row = [-1] * 10
     black_min_row = [8] * 10
-    # Pawns per file (same col + 1 sentinel indexing) drive the doubled/
-    # isolated penalties and the rook file bonuses below.
+    # Pawns per file (same sentinel indexing): doubled/isolated and rook files
     white_file_pawns = [0] * 10
     black_file_pawns = [0] * 10
     white_rooks: list[tuple[int, int]] = []
     black_rooks: list[tuple[int, int]] = []
-    # Knight and bishop squares, for the outpost and bad-bishop terms. Both
-    # need the *finished* pawn picture, so they are scored after these loops
-    # rather than inside them.
+    # Knight and bishop squares. Both terms need the finished pawn picture,
+    # so they are scored after these loops rather than inside them.
     white_knights: list[tuple[int, int]] = []
     black_knights: list[tuple[int, int]] = []
     white_bishop_squares: list[int] = []   # square colour, (row + col) & 1
     black_bishop_squares: list[int] = []
-    # Own pawns per square colour, indexed [0] dark / [1] light by (row+col)&1.
+    # Own pawns per square colour, indexed by (row + col) & 1
     white_pawns_on: list[int] = [0, 0]
     black_pawns_on: list[int] = [0, 0]
 
@@ -545,7 +455,7 @@ def evaluate(gs: GameState) -> int:
         piece_type = PIECE_TYPE[piece]
         if piece_type == KING:
             continue
-        # Mirror the table vertically for Black
+        # Mirror the table for Black
         score -= PIECE_VALUES[piece] + PST[piece_type][7 - row][col]
         if piece_type == PAWN:
             black_pawns.append((row, col))
@@ -571,21 +481,19 @@ def evaluate(gs: GameState) -> int:
     if black_bishops >= 2:
         score -= BISHOP_PAIR_BONUS
 
-    # Bad bishop: every own pawn standing on the bishop's own square colour is
-    # a pawn it can never defend and a diagonal it can never use.
+    # Bad bishop: own pawns on its square colour are pawns it cannot defend
+    # and diagonals it cannot use
     for square_colour in white_bishop_squares:
         score -= BAD_BISHOP_PENALTY * white_pawns_on[square_colour]
     for square_colour in black_bishop_squares:
         score += BAD_BISHOP_PENALTY * black_pawns_on[square_colour]
 
-    # Knight outposts: advanced, defended by a friendly pawn, and on a
-    # square no enemy pawn can ever attack.
+    # Knight outposts: advanced, pawn-defended, and unreachable by enemy pawns.
     #
-    # White pawns advance towards row 0 and Black's towards row 7, so a *white*
-    # knight on (row, col) is challenged by a black pawn arriving at
-    # (row - 1, col +- 1). Black pawns only ever move to higher rows, so such a
-    # pawn must already sit at or above that square — which is exactly what
-    # `black_min_row` records per file. The same reasoning mirrors for Black.
+    # A white knight is challenged by a black pawn arriving at (row-1, col+-1).
+    # Black pawns only move to higher rows, so such a pawn must already sit at
+    # or above that square — which `black_min_row` records per file. Mirrored
+    # for Black.
     for row, col in white_knights:
         if row not in OUTPOST_ROWS_WHITE:
             continue
@@ -593,7 +501,7 @@ def evaluate(gs: GameState) -> int:
                     or (row + 1 < 8 and col < 7 and board[row + 1][col + 1] == WP))
         if not defended:
             continue
-        # Sentinel-padded lists, so col-1 and col+1 need no bounds checks.
+        # Sentinel-padded, so col-1 and col+1 need no bounds checks
         if black_min_row[col] > row - 1 and black_min_row[col + 2] > row - 1:
             score += KNIGHT_OUTPOST_BONUS
 
@@ -607,9 +515,7 @@ def evaluate(gs: GameState) -> int:
         if white_max_row[col] < row + 1 and white_max_row[col + 2] < row + 1:
             score -= KNIGHT_OUTPOST_BONUS
 
-    # Doubled/isolated pawns, judged per file. The sentinel columns mean the
-    # adjacent-file lookups never need bounds checks, same as the passed-pawn
-    # test below.
+    # Doubled and isolated pawns, judged per file
     for file_index in range(1, 9):
         count = white_file_pawns[file_index]
         if count:
@@ -638,8 +544,7 @@ def evaluate(gs: GameState) -> int:
         if row == 6:
             score -= ROOK_ON_SEVENTH_BONUS
 
-    # Game phase for the tapered terms below: 256 with all non-pawn material
-    # on the board, 0 when only kings and pawns remain, linear in between.
+    # Phase: 256 with all non-pawn material on, 0 at kings and pawns only
     phase = min(PHASE_MAX, non_pawn_material * PHASE_MAX // PHASE_MATERIAL_MAX)
     end_phase = PHASE_MAX - phase
 
@@ -657,8 +562,8 @@ def evaluate(gs: GameState) -> int:
             score -= (PASSED_PAWN_BONUS[7 - row] * phase
                       + PASSED_PAWN_BONUS_END[7 - row] * end_phase) // PHASE_MAX
 
-    # The kings' tables blend the same way: the safety table dominates while
-    # attackers remain, the centralization table takes over as they vanish.
+    # King tables blend too: safety while attackers remain, centralization
+    # once they are gone
     wk_row, wk_col = gs.white_king_location
     bk_row, bk_col = gs.black_king_location
     score += (KING_MID_PST[wk_row][wk_col] * phase
@@ -666,18 +571,15 @@ def evaluate(gs: GameState) -> int:
     score -= (KING_MID_PST[7 - bk_row][bk_col] * phase
               + KING_END_PST[7 - bk_row][bk_col] * end_phase) // PHASE_MAX
 
-    # Pawn shield: scaled by phase rather than switched off at a threshold —
-    # shelter matters exactly as much as there are attackers left to fear.
+    # Pawn shield, scaled by phase: shelter matters as much as there are
+    # attackers left to fear
     if phase:
         shield = (KING_SHIELD_BONUS * _pawn_shield(board, wk_row, wk_col, WP, -1)
                   - KING_SHIELD_BONUS * _pawn_shield(board, bk_row, bk_col, BP, 1))
         score += shield * phase // PHASE_MAX
 
-        # King-attacker pressure: how many of the squares ringing each king the
-        # enemy controls, scored only against a king whose enemy still has a
-        # queen (a mating attack without one is vanishingly rare at this
-        # strength, and the scan is not free). A surrounded black king scores
-        # positive, a surrounded white king negative.
+        # King-attacker pressure: ring squares the enemy controls, squared.
+        # A surrounded black king scores positive, a white one negative.
         if black_queen:
             w_danger = _king_zone_attack_count(
                 board, wk_row, wk_col, gs.black_pieces, False)
@@ -691,11 +593,9 @@ def evaluate(gs: GameState) -> int:
         danger = b_danger * b_danger - w_danger * w_danger
         score += danger * KING_ATTACKER_WEIGHT * phase // PHASE_MAX
 
-    # Mop-up. Gated on there being no pawns at all, which is both the case
-    # where the evaluation goes flat and a condition already in hand from the
-    # loops above — so the common case pays one `if` on two lists and nothing
-    # else. Per-side material is only counted inside the gate, where the piece
-    # sets are a handful of entries by definition.
+    # Mop-up, gated on there being no pawns at all — the case where the
+    # evaluation goes flat, and one already in hand from the loops above, so
+    # the common case pays a single `if`.
     if not white_pawns and not black_pawns:
         white_material = sum(PIECE_VALUES[board[r][c]] for r, c in gs.white_pieces)
         black_material = sum(PIECE_VALUES[board[r][c]] for r, c in gs.black_pieces)
@@ -716,8 +616,7 @@ def evaluate(gs: GameState) -> int:
             proximity = 14 - (abs(wk_row - bk_row) + abs(wk_col - bk_col))
             if (loser_material == 0 and winner_material == KBNK_MATERIAL
                     and winner_bishops):
-                # Bishop and knight: aim at the corners this bishop can
-                # actually cover, not at whichever one happens to be nearest.
+                # Aim at a corner this bishop covers, not the nearest one
                 pull = _KBNK_PULL[winner_bishops[0]][loser_row][loser_col]
             else:
                 pull = MOPUP_CORNER_WEIGHT * _CENTER_MANHATTAN[loser_row][loser_col]
@@ -735,40 +634,31 @@ def _mobility(
     board: list[list[int]], row: int, col: int, piece_type: int, white: bool
 ) -> int:
     """
-    Count the squares a knight or sliding piece can move to or capture on.
+    Count the squares a knight or slider can move to or capture on.
 
-    A cheap pseudo-legal count: pins and checks are ignored (the search
-    resolves those), and a square counts if it is empty or holds an enemy
-    piece. Sliders stop at the first blocker, counting it when capturable.
+    Pseudo-legal and cheap: pins and checks are the search's problem. A square
+    counts if it is empty or holds an enemy; sliders stop at the first blocker
+    and count it when capturable.
 
     Parameters
     ----------
     board : list of list of int
-        The board grid of integer piece codes.
     row, col : int
         The piece's square.
     piece_type : int
-        One of KNIGHT, BISHOP, ROOK, QUEEN (pawns and kings score no
-        mobility, so they are never passed here).
+        KNIGHT, BISHOP, ROOK or QUEEN — pawns and kings score no mobility.
     white : bool
-        The piece's colour, deciding which occupants count as capturable.
-
-    Returns
-    -------
-    int
-        The number of reachable squares.
+        The piece's colour, which decides what counts as capturable.
     """
     count = 0
     if piece_type == KNIGHT:
         for r, c in _KNIGHT_TARGETS[row][col]:
             piece = board[r][c]
-            # `0 < piece < 7` is the standard "is white" test; a square
-            # counts when empty or when its occupant is the enemy's.
+            # `0 < piece < 7` is the "is white" test
             if piece == EMPTY or (0 < piece < 7) != white:
                 count += 1
     else:
-        # Rays are precomputed and already on-board, so the walk needs no
-        # bounds test — it just stops at the first blocker.
+        # Rays are precomputed and on-board: no bounds test needed
         for ray in _MOBILITY_RAYS[piece_type][row][col]:
             for r, c in ray:
                 piece = board[r][c]
@@ -785,30 +675,27 @@ def _pawn_shield(
     board: list[list[int]], king_row: int, king_col: int, pawn: int, forward: int
 ) -> int:
     """
-    Count friendly pawns sheltering a castled (or home-rank) king.
+    Count friendly pawns sheltering a castled or home-rank king.
 
-    Looks at the three files around the king and the two ranks directly in
-    front of it, counting at most one pawn per file — one step ahead and two
-    steps ahead shelter the king equally as far as this term is concerned, but
-    a doubled pawn must not count twice.
+    The three files around the king, two ranks deep, at most one pawn per
+    file — one step and two steps ahead shelter equally, but a doubled pawn
+    must not count twice.
 
     Parameters
     ----------
-    board : list of list of str
-        The board grid.
+    board : list of list of int
     king_row, king_col : int
         The king's square.
     pawn : int
-        The friendly pawn code (WP or BP).
+        The friendly pawn code, WP or BP.
     forward : int
-        The direction the shield extends: -1 for White (toward row 0),
-        +1 for Black.
+        Direction the shield extends: -1 White, +1 Black.
 
     Returns
     -------
     int
-        Number of shielding pawns (0-3). Always 0 for a king that has left
-        its back two ranks — it has no shelter left to score.
+        0-3. Always 0 once the king has left its back two ranks: no shelter
+        left to score.
     """
     if forward == -1 and king_row < 6:
         return 0
@@ -822,7 +709,7 @@ def _pawn_shield(
                 row = king_row + forward * step
                 if 0 <= row < 8 and board[row][col] == pawn:
                     count += 1
-                    break  # one pawn per file
+                    break  # one per file
     return count
 
 
@@ -831,33 +718,28 @@ def _king_zone_attack_count(
     enemy_pieces: set[tuple[int, int]], enemy_is_white: bool
 ) -> int:
     """
-    Count the squares ringing a king that an enemy piece attacks.
+    Count the ring squares around a king that an enemy piece attacks.
 
-    One pass over the enemy piece list — each piece marks the ring squares it
-    hits — rather than asking each ring square in turn whether it is attacked,
-    which re-walks all eight ray directions eight times over. The result is the
-    exact quantity `sum(is_square_attacked(sq) for sq in ring)` would give, but
-    profiling put that formulation at roughly a quarter of the whole search, so
-    this walks outward from the *attackers* instead. A ring square counts once
-    however many pieces bear on it (hence the set), matching the per-square
-    boolean the naive version summed.
+    Walks outward from the *attackers*, one pass over the enemy piece list,
+    rather than asking each ring square whether it is attacked — the latter
+    re-walks eight ray directions eight times and profiled at a quarter of the
+    whole search. Same answer: a ring square counts once however many pieces
+    bear on it, hence the set.
 
     Parameters
     ----------
     board : list of list of int
-        The board grid of integer piece codes.
     king_row, king_col : int
         The king under scrutiny.
     enemy_pieces : set of (int, int)
-        The squares of the side attacking this king (the *other* colour).
+        Squares of the side attacking this king.
     enemy_is_white : bool
-        Whether that attacking side is White — only pawn capture direction
-        depends on it.
+        Whether that side is White; only the pawn capture direction cares.
 
     Returns
     -------
     int
-        Number of distinct ring squares (0-8) attacked by an enemy piece.
+        Distinct attacked ring squares, 0-8.
     """
     ring_set = _KING_RING_SET[king_row][king_col]
     attacked: set[tuple[int, int]] = set()
@@ -867,11 +749,9 @@ def _king_zone_attack_count(
         dc_k = pc - king_col
         ptype = PIECE_TYPE[board[pr][pc]]
         if ptype == ROOK or ptype == BISHOP or ptype == QUEEN:
-            # A slider can only reach the 3x3 box if it is aligned with it: a
-            # rook shares a rank/file with the box (|Δrank| or |Δfile| <= 1), a
-            # bishop shares a diagonal (its r-c or r+c within 2 of the king's).
-            # Anything else cannot attack a ring square, so skip it before
-            # walking a single ray — this is where most enemy pieces bow out.
+            # A slider can only reach the 3x3 box if aligned with it: a rook
+            # shares a rank or file, a bishop a diagonal. Most enemy pieces
+            # bow out here, before a single ray is walked.
             orth = abs(dr_k) <= 1 or abs(dc_k) <= 1
             diag = abs(dr_k - dc_k) <= 2 or abs(dr_k + dc_k) <= 2
             if ptype == ROOK:
@@ -891,7 +771,7 @@ def _king_zone_attack_count(
                 while 0 <= r < 8 and 0 <= c < 8:
                     if (r, c) in ring_set:
                         attacked.add((r, c))
-                    if board[r][c]:      # any piece blocks sight beyond here
+                    if board[r][c]:      # any piece blocks sight
                         break
                     r += dr
                     c += dc
@@ -916,29 +796,19 @@ def _king_zone_attack_count(
 
 def _king_ring(row: int, col: int) -> list[tuple[int, int]]:
     """
-    The up-to-eight squares immediately surrounding a king, clipped to the
-    board. The king's own square is excluded — an attack on it is check, which
-    the search handles; what this term cares about is the enemy owning the
-    king's shelter and escape squares.
+    The 3, 5 or 8 squares surrounding a king, clipped to the board.
 
-    Parameters
-    ----------
-    row, col : int
-        The king's square.
-
-    Returns
-    -------
-    list of (int, int)
-        The 3, 5 or 8 in-board neighbour squares (corner/edge/interior king).
+    The king's own square is excluded: an attack there is check, which the
+    search handles. This term is about the enemy owning the shelter and
+    escape squares.
     """
     return [(row + dr, col + dc)
             for dr in (-1, 0, 1) for dc in (-1, 0, 1)
             if (dr or dc) and 0 <= row + dr < 8 and 0 <= col + dc < 8]
 
 
-# Every king square's ring, prebuilt as a frozenset once at import: the
-# king-attacker scan runs on most middlegame evals and would otherwise rebuild
-# the list and rehash it into a set every call.
+# Every king square's ring, prebuilt as a frozenset: the attacker scan runs on
+# most middlegame evals and would otherwise rebuild and rehash it every call.
 _KING_RING_SET: tuple[tuple[frozenset[tuple[int, int]], ...], ...] = tuple(
     tuple(frozenset(_king_ring(r, c)) for c in range(8)) for r in range(8)
 )
@@ -946,23 +816,13 @@ _KING_RING_SET: tuple[tuple[frozenset[tuple[int, int]], ...], ...] = tuple(
 
 def _insufficient_material(gs: GameState) -> bool:
     """
-    Detect positions where neither side can possibly deliver mate.
+    True when neither side can possibly deliver mate.
 
-    Covers the classic dead draws: K vs K, king + single minor vs king
-    (or vs king + single minor), and KNN vs K — two knights cannot force
-    mate. Any pawn, rook, or queen on the board means mate remains possible,
-    as does a bishop pair or bishop + knight (both are forced mates).
+    The classic dead draws: K vs K, king and one minor against king (or king
+    and one minor), and KNN vs K. A pawn, rook or queen keeps mate possible,
+    as do a bishop pair and bishop + knight.
 
-    Parameters
-    ----------
-    gs : GameState
-        The game state to inspect (callers should pre-filter on piece count;
-        with more than four pieces on the board this can never be true).
-
-    Returns
-    -------
-    bool
-        True when the material is a dead draw.
+    Callers should pre-filter on piece count — above four this is never true.
     """
     board = gs.board
     white_minors: list[int] = []
@@ -976,10 +836,10 @@ def _insufficient_material(gs: GameState) -> bool:
             if piece_type in (BISHOP, KNIGHT):
                 minors.append(piece_type)
             else:
-                return False  # a pawn, rook, or queen can still deliver mate
+                return False  # a pawn, rook or queen can still mate
 
     if len(white_minors) <= 1 and len(black_minors) <= 1:
         return True
-    # Two knights (and nothing else) cannot force mate against a bare king
+    # Two knights alone cannot force mate
     return ((white_minors == [KNIGHT, KNIGHT] and not black_minors)
             or (black_minors == [KNIGHT, KNIGHT] and not white_minors))
