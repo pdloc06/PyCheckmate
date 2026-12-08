@@ -7,7 +7,7 @@ make/unmake pipelines. Attack detection (`check_pins_checks`,
 `is_square_attacked`) lives here too, because pins and checks are properties
 of a position and `make_move` needs them to annotate check for SAN.
 
-*Generating* moves lives in `engine.movegen`, which imports from here. Nothing
+Generating moves lives in `engine.movegen`, which imports from here. Nothing
 in this module may import `movegen`.
 
 The board is an 8x8 list of small ints: 0 empty, 1-6 White, 7-12 Black, so
@@ -23,7 +23,7 @@ import random
 from dataclasses import dataclass
 from typing import ClassVar
 
-# Shared movement geometry
+# SHARED MOVEMENT GEOMETRY
 ORTHOGONAL_DIRECTIONS: tuple[tuple[int, int], ...] = ((-1, 0), (1, 0), (0, -1), (0, 1))
 DIAGONAL_DIRECTIONS: tuple[tuple[int, int], ...] = ((-1, -1), (1, 1), (1, -1), (-1, 1))
 ALL_DIRECTIONS: tuple[tuple[int, int], ...] = (
@@ -35,72 +35,72 @@ KNIGHT_DELTAS: tuple[tuple[int, int], ...] = (
     (1, -2), (1, 2), (2, -1), (2, 1)
 )
 
-# Precomputed attack geometry. Ray-walking code would otherwise re-test
-# `0 <= r < 8 and 0 <= c < 8` at every step of every ray; the board never
-# changes shape, so enumerate the squares once at import. Purely an
-# optimization — same squares, same order.
-#
-# `_ATTACK_RAYS[row][col]` holds one ray per `ALL_DIRECTIONS` direction, in
-# that order. Empty rays are kept so a direction's index — which the scanners
-# use to tell a rook attack from a bishop or pawn attack — stays aligned.
+# PRECOMPUTED ATTACK GEOMETRY -> performance optimization.
+# `_ATTACK_RAYS[row][col]` holds one ray per `ALL_DIRECTIONS` direction, in that order.
+# Empty rays are kept (as an empty tuple) so the direction's indexes are consistent.
 _ATTACK_RAYS: tuple[tuple[tuple[tuple[tuple[int, int], ...], ...], ...], ...] = tuple(
     tuple(
         tuple(
-            tuple((r + dr * j, c + dc * j) for j in range(1, 8)
-                  if 0 <= r + dr * j < 8 and 0 <= c + dc * j < 8)
+            tuple(
+                (r + dr * j, c + dc * j) for j in range(1, 8)
+                if 0 <= r + dr * j < 8 and 0 <= c + dc * j < 8
+            )
             for dr, dc in ALL_DIRECTIONS
         )
         for c in range(8)
     )
     for r in range(8)
 )
-# `_SLIDE_RAYS[row][col]` maps direction -> ray. The move generator walks a
-# caller-supplied *subset* of directions and matches them against pin rays, so
-# it indexes by direction rather than by `ALL_DIRECTIONS` position.
+# `_SLIDE_RAYS[row][col]` maps direction -> ray (of the _ATTACK_RAYS).
 _SLIDE_RAYS: tuple[tuple[dict[tuple[int, int], tuple[tuple[int, int], ...]], ...], ...] = tuple(
-    tuple(dict(zip(ALL_DIRECTIONS, _ATTACK_RAYS[r][c], strict=True)) for c in range(8))
+    tuple(
+        dict(
+            zip(ALL_DIRECTIONS, _ATTACK_RAYS[r][c], strict=True)
+        )
+        for c in range(8)
+    )
     for r in range(8)
 )
 # `_KNIGHT_ATTACKS[row][col]`: on-board knight hops, in `KNIGHT_DELTAS` order.
 _KNIGHT_ATTACKS: tuple[tuple[tuple[tuple[int, int], ...], ...], ...] = tuple(
     tuple(
-        tuple((r + dr, c + dc) for dr, dc in KNIGHT_DELTAS
-              if 0 <= r + dr < 8 and 0 <= c + dc < 8)
+        tuple(
+            (r + dr, c + dc) for dr, dc in KNIGHT_DELTAS
+            if 0 <= r + dr < 8 and 0 <= c + dc < 8
+        )
         for c in range(8)
     )
     for r in range(8)
 )
 
-# Lightweight AI move-type codes used in 5-element move tuples
-# 0=Normal, 1=Castle, 2=En Passant, 3=Promo(Q), 4=Promo(R), 5=Promo(B), 6=Promo(N)
+# LIGHTWEIGHT AI MOVE CODES used in 5-element move tuples.
 AI_PROMO_PIECES: dict[int, str] = {3: 'Q', 4: 'R', 5: 'B', 6: 'N'}
 AI_PROMO_CODES: dict[str, int] = {'Q': 3, 'R': 4, 'B': 5, 'N': 6}
 
-# Integer board encoding: 0 empty, 1-6 White, 7-12 Black. Replaced 'wP'/'--'
-# strings to keep string indexing and comparison out of the hot loops.
+# INTEGER BOARD ENCODING
 EMPTY = 0
 WP, WN, WB, WR, WQ, WK = 1, 2, 3, 4, 5, 6
 BP, BN, BB, BR, BQ, BK = 7, 8, 9, 10, 11, 12
 PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING = 1, 2, 3, 4, 5, 6
 PIECE_TYPE: tuple[int, ...] = (
-    0, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING,
+    0,
+    PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING,
     PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING,
 )
 
-# Boundary conversions: FEN, SAN/UCI and the GUI still speak two-character
-# codes. Convert only at those edges.
+# CONVERSIONS
+# Used for FEN, SAN/UCI and GUI.
 CODE_TO_INT: dict[str, int] = {
     '--': EMPTY,
     'wP': WP, 'wN': WN, 'wB': WB, 'wR': WR, 'wQ': WQ, 'wK': WK,
     'bP': BP, 'bN': BN, 'bB': BB, 'bR': BR, 'bQ': BQ, 'bK': BK,
 }
 INT_TO_CODE: dict[int, str] = {value: code for code, value in CODE_TO_INT.items()}
-
-# Promotion type code (3-6) -> piece type. `make_ai_move` adds a colour offset
-# (0 White, 6 Black) to reach the concrete piece int.
+# PROMOTION TYPE CODE (3-6) -> piece type.
+# `make_ai_move` adds a color offset (0 White, 6 Black) to reach the concrete piece int.
 AI_PROMO_TYPE: dict[int, int] = {3: QUEEN, 4: ROOK, 5: BISHOP, 6: KNIGHT}
 
-# Zobrist hashing tables, keyed by the integer piece code (1-12).
+# ZOBRIST HASHING TABLES, keyed by the integer piece code (1-12).
 _zobrist_rng = random.Random(20260716)
 ZOBRIST_PIECES: dict[int, list[list[int]]] = {
     piece: [[_zobrist_rng.getrandbits(64) for _ in range(8)] for _ in range(8)]
@@ -130,15 +130,18 @@ class Move:  # noqa: PLW1641 - compared but never hashed; __eq__ alone is right
     CASTLE = 'castle'
     PROMOTION = 'promotion'
 
-    # Translation tables for chess notation, shared by every Move
     ROWS_TO_RANKS: ClassVar[dict[int, str]] = {
-        0: '8', 1: '7', 2: '6', 3: '5', 4: '4', 5: '3', 6: '2', 7: '1'}
+        0: '8', 1: '7', 2: '6', 3: '5', 4: '4', 5: '3', 6: '2', 7: '1'
+    }
     COLS_TO_FILES: ClassVar[dict[int, str]] = {
-        0: 'a', 1: 'b', 2: 'c', 3: 'd', 4: 'e', 5: 'f', 6: 'g', 7: 'h'}
+        0: 'a', 1: 'b', 2: 'c', 3: 'd', 4: 'e', 5: 'f', 6: 'g', 7: 'h'
+    }
     RANKS_TO_ROWS: ClassVar[dict[str, int]] = {
-        rank: row for row, rank in ROWS_TO_RANKS.items()}
+        rank: row for row, rank in ROWS_TO_RANKS.items()
+    }
     FILES_TO_COLS: ClassVar[dict[str, int]] = {
-        file: col for col, file in COLS_TO_FILES.items()}
+        file: col for col, file in COLS_TO_FILES.items()
+    }
 
     def __init__(
         self,
@@ -154,7 +157,7 @@ class Move:  # noqa: PLW1641 - compared but never hashed; __eq__ alone is right
         start_sq, end_sq : tuple of int
             (row, col) source and destination.
         board : list of list of int
-            The board *before* the move, read for the moved/captured pieces.
+            The board before the move, read for the moved/captured pieces.
         move_type : str, optional
             One of NORMAL, EN_PASSANT, CASTLE, PROMOTION.
         promotion_piece : str, optional
@@ -172,10 +175,9 @@ class Move:  # noqa: PLW1641 - compared but never hashed; __eq__ alone is right
         self.promotion_piece = promotion_piece
 
         if self.move_type == self.EN_PASSANT:
-            # The captured piece in en passant is always the opposite color pawn
             self.piece_captured = BP if self.piece_moved == WP else WP
 
-        # SAN disambiguation ('N' vs 'Nbd2'), filled in by the UI when needed
+        # SAN disambiguation
         self.disambiguation: str = ''
 
         self.is_check: bool = False
@@ -225,7 +227,7 @@ class Move:  # noqa: PLW1641 - compared but never hashed; __eq__ alone is right
             (start_row, start_col, end_row, end_col, move_type), where type is
             0=normal, 1=castle, 2=en passant, 3-6=promo Q/R/B/N.
         board : list of list of int
-            The board *before* the move.
+            The board before the move.
         """
         start_row, start_col, end_row, end_col, move_type = move_tuple
         start_sq, end_sq = (start_row, start_col), (end_row, end_col)
@@ -285,25 +287,25 @@ class Move:  # noqa: PLW1641 - compared but never hashed; __eq__ alone is right
         else:
             notation = ''
 
-            # Non-pawn moves are prefixed with the piece letter
+            # NON-PAWN MOVES are prefixed with the piece letter
             if PIECE_TYPE[self.piece_moved] != PAWN:
                 notation = INT_TO_CODE[self.piece_moved][1]
                 if self.disambiguation:
                     notation += self.disambiguation
 
-            # Captures: pawns name their file first
+            # CAPTURES: pawns name their file first
             if self.piece_captured != EMPTY:
                 if PIECE_TYPE[self.piece_moved] == PAWN:
                     notation += self.COLS_TO_FILES[self.start_col]
                 notation += 'x'
 
-            # Destination square
+            # DESTINATION SQUARE
             notation += self._get_file_rank(self.end_row, self.end_col)
 
             if self.is_pawn_promotion:
                 notation += '=' + self.promotion_piece
 
-        # Check/mate suffixes are filled in after the move is made
+        # CHECK/MATE SUFFIXES
         if self.is_checkmate:
             notation += '#'
         elif self.is_check:
@@ -344,14 +346,12 @@ class GameState:
         ]
         self.white_to_move = True
 
-        # King locations, cached so attack scans need no search
+        # KING LOCATIONS
         self.white_king_location = (7, 4)
         self.black_king_location = (0, 4)
-        self.WHITE_KING_HOME_SQUARE = (7, 4)
-        self.BLACK_KING_HOME_SQUARE = (0, 4)
 
-        # Occupied squares per colour; move generation iterates these, not
-        # the board, so both make/unmake paths must keep them exact
+        # OCCUPIED SQUARES PER COLOR
+        # Move generation iterates these, not the board, so both make/unmake paths must keep them exact.
         self.white_pieces: set[tuple[int, int]] = set()
         self.black_pieces: set[tuple[int, int]] = set()
         for row in range(8):
@@ -363,7 +363,7 @@ class GameState:
                     else:
                         self.black_pieces.add((row, col))
 
-        # Game state flags
+        # GAME STATE FLAGS
         self.in_check: bool = False
         self.is_checkmate: bool = False
         self.is_stalemate: bool = False
@@ -372,11 +372,11 @@ class GameState:
 
         self.move_log: list[Move] = []
 
-        # En-passant coordinates
+        # EN-PASSANT COORDINATES
         self.enpassant_possible: tuple[int, int] | None = None
         self.enpassant_possible_log: list[tuple[int, int] | None] = [self.enpassant_possible]
 
-        # Castling rights mapping
+        # CASTLING RIGHTS MAPPING
         self.white_castle_king_side: bool = True
         self.white_castle_queen_side: bool = True
         self.black_castle_king_side: bool = True
@@ -390,19 +390,12 @@ class GameState:
             )
         ]
 
-        # Rule tracking logs
+        # RULE TRACKING LOGS
         self.halfmove_clock: int = 0
         self.halfmove_clock_log: list[int] = []
-        self.state_counts: dict[tuple, int] = {}
-        self.state_log: list[tuple] = []
 
-        # Seed the repetition counters with the starting position
-        initial_state: tuple = self.get_board_state()
-        self.state_counts[initial_state] = 1
-        self.state_log.append(initial_state)
-
-        # 64-bit key of the current position; `zobrist_history` mirrors
-        # `state_log` so the search can detect repetition cheaply
+        # 64-bit key of the current position, plus one key per position played:
+        # threefold repetition is counted on these
         self.zobrist_key: int = self.compute_zobrist_key()
         self.zobrist_history: list[int] = [self.zobrist_key]
 
@@ -470,9 +463,6 @@ class GameState:
                         if piece == BK:
                             self.black_king_location = (row, col)
 
-        initial_state = self.get_board_state()
-        self.state_counts = {initial_state: 1}
-        self.state_log = [initial_state]
         self.zobrist_key = self.compute_zobrist_key()
         self.zobrist_history = [self.zobrist_key]
 
@@ -602,7 +592,7 @@ class GameState:
         self.move_log.append(move)
         self.white_to_move = not self.white_to_move
 
-        # Keep the king caches current
+        # UPDATE KING'S CACHES
         if move.piece_moved == WK:
             self.white_king_location = (move.end_row, move.end_col)
         elif move.piece_moved == BK:
@@ -615,7 +605,7 @@ class GameState:
             color = 'w' if move.piece_moved < BP else 'b'
             self.board[move.end_row][move.end_col] = CODE_TO_INT[color + promoted_piece]
 
-        # A double pawn push creates an en-passant target
+        # EN-PASSANT target is created by a double pawn push
         if PIECE_TYPE[move.piece_moved] == PAWN and abs(move.start_row - move.end_row) == 2:
             self.enpassant_possible = ((move.start_row + move.end_row) // 2, move.end_col)
         else:
@@ -624,7 +614,7 @@ class GameState:
         if move.move_type == Move.EN_PASSANT:
             self.board[move.start_row][move.end_col] = EMPTY
 
-        # Castling also moves the rook
+        # CASTLING
         if move.move_type == Move.CASTLE:
             if move.end_col - move.start_col == 2:  # King side
                 self.board[move.end_row][move.end_col - 1] = self.board[move.end_row][move.end_col + 1]
@@ -633,7 +623,7 @@ class GameState:
                 self.board[move.end_row][move.end_col + 1] = self.board[move.end_row][move.end_col - 2]
                 self.board[move.end_row][move.end_col - 2] = EMPTY
 
-        # Keep the piece sets exact
+        # UPDATE THE PIECE SETS
         _is_white_moved = not self.white_to_move
         friendly_pieces = self.white_pieces if _is_white_moved else self.black_pieces
         enemy_pieces = self.black_pieces if _is_white_moved else self.white_pieces
@@ -659,13 +649,6 @@ class GameState:
             in_check, _, _ = self.check_pins_checks()
             move.is_check = in_check
 
-        # Count this position for threefold repetition
-        current_state = self.get_board_state()
-        self.state_log.append(current_state)
-        self.state_counts[current_state] = self.state_counts.get(current_state, 0) + 1
-
-        # UI moves are rare next to search nodes, so a full recompute beats
-        # maintaining a second incremental update path
         self.zobrist_key = self.compute_zobrist_key()
         self.zobrist_history.append(self.zobrist_key)
 
@@ -674,12 +657,7 @@ class GameState:
         if not self.move_log:
             return
 
-        # Roll back repetition counts, key history and the halfmove clock
-        current_state = self.state_log.pop()
-        self.state_counts[current_state] -= 1
-        if self.state_counts[current_state] == 0:
-            del self.state_counts[current_state]
-
+        # Roll back the key history and the halfmove clock
         self.zobrist_history.pop()
         self.zobrist_key = self.zobrist_history[-1]
 
@@ -740,26 +718,6 @@ class GameState:
                 friendly_pieces.remove((last_move.end_row, last_move.end_col + 1))
                 friendly_pieces.add((last_move.end_row, last_move.end_col - 2))
 
-    def get_board_state(self) -> tuple:
-        """
-        Hashable snapshot of the position, for threefold repetition counting.
-
-        Returns
-        -------
-        tuple
-            (board_tuple, enpassant, wks, wqs, bks, bqs, white_to_move).
-        """
-        board_tuple = tuple(tuple(row) for row in self.board)
-        return (
-            board_tuple,
-            self.enpassant_possible,
-            self.white_castle_king_side,
-            self.white_castle_queen_side,
-            self.black_castle_king_side,
-            self.black_castle_queen_side,
-            self.white_to_move
-        )
-
     def make_ai_move(
             self,
             move_tuple: tuple[int, int, int, int, int]
@@ -769,12 +727,8 @@ class GameState:
 
         Maintains the board, piece sets, king locations, castling rights,
         en-passant square, the incremental Zobrist key, and `halfmove_clock`.
-        Deliberately skips `move_log` and `state_counts` — the search detects
-        repetition from Zobrist keys instead.
-
-        The clock looks skippable too, but without it the search cannot see the
-        50-move rule at all: it holds a won position at +300 while the game
-        drifts to a draw. One int in the undo package buys the whole rule.
+        Skips `move_log` and `zobrist_history`; the search tracks repetition
+        itself.
 
         Parameters
         ----------
@@ -807,8 +761,6 @@ class GameState:
         rights_changed = False
 
         # Same rule as `make_move`: pawn advance or capture resets the count.
-        # Read it off the board rather than the move type, which covers
-        # promotions (pawn moves) and en passant (both) for free.
         if PIECE_TYPE[piece_moved] == PAWN or captured_piece != EMPTY:
             self.halfmove_clock = 0
         else:
@@ -918,9 +870,13 @@ class GameState:
         # have since been mutated.
         key ^= ZOBRIST_SIDE
         if rights_changed:
-            wk, wq, bk_, bq = old_castle_rights
-            old_rights_index = ((8 if wk else 0) | (4 if wq else 0)
-                                | (2 if bk_ else 0) | (1 if bq else 0))
+            wk, wq, bk, bq = old_castle_rights
+            old_rights_index = (
+                    (8 if wk else 0)
+                    | (4 if wq else 0)
+                    | (2 if bk else 0)
+                    | (1 if bq else 0)
+            )
             new_rights_index = self._castle_rights_index()
             if new_rights_index != old_rights_index:
                 key ^= ZOBRIST_CASTLING[old_rights_index] ^ ZOBRIST_CASTLING[new_rights_index]
@@ -930,8 +886,9 @@ class GameState:
             key ^= ZOBRIST_EP_FILE[self.enpassant_possible[1]]
         self.zobrist_key = key
 
-        return (captured_piece, old_enpassant, old_castle_rights, old_zobrist,
-                old_halfmove_clock)
+        return (
+            captured_piece, old_enpassant, old_castle_rights, old_zobrist, old_halfmove_clock
+        )
 
     def unmake_ai_move(
             self,
@@ -958,7 +915,7 @@ class GameState:
         self.white_to_move = not self.white_to_move
         piece_moved = board[end_row][end_col]
 
-        if move_type >= 3:  # Promotion: the piece that moved was a pawn
+        if move_type >= 3:  # Promotion
             piece_moved = WP if piece_moved < BP else BP
 
         is_white = piece_moved < BP

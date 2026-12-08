@@ -70,7 +70,7 @@ def test_50_move_rule_triggers_draw(gs):
 
     assert gs.halfmove_clock == 100
     assert gs.is_stalemate is True
-    assert len(valid_moves) == 0
+    assert valid_moves  # flagged drawn, but play can continue
 
 
 def test_50_move_rule_resets_on_pawn_move(gs):
@@ -128,7 +128,7 @@ def test_threefold_repetition(gs):
 
     valid_moves = generate_legal(gs)
     assert gs.is_stalemate is True
-    assert len(valid_moves) == 0
+    assert valid_moves  # flagged drawn, but play can continue
 
 
 def test_threefold_repetition_invalidated_by_castling_loss(custom_gs):
@@ -143,7 +143,7 @@ def test_threefold_repetition_invalidated_by_castling_loss(custom_gs):
     gs = custom_gs(empty_board)
     gs.white_castle_queen_side = True  # Grant castling rights
 
-    initial_hash = gs.get_board_state()
+    initial_key = gs.zobrist_key
 
     # Sequence altering King castling rights permanently
     m1 = Move.normal((7, 4), (6, 4), gs.board)
@@ -158,7 +158,5 @@ def test_threefold_repetition_invalidated_by_castling_loss(custom_gs):
     m4 = Move.normal((1, 4), (0, 4), gs.board)
     gs.make_move(m4)  # Black: Ke8
 
-    current_hash = gs.get_board_state()
-
-    assert initial_hash != current_hash
-    assert gs.state_counts.get(initial_hash, 0) == 1
+    assert gs.zobrist_key != initial_key
+    assert gs.zobrist_history.count(initial_key) == 1

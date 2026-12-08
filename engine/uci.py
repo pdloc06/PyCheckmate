@@ -15,9 +15,8 @@ import sys
 
 from engine.board import GameState, Move
 from engine.book import book_move
-from engine.movegen import generate_legal
 from engine.eval import CHECKMATE_SCORE, MATE_THRESHOLD
-from engine.movegen import MoveTuple
+from engine.movegen import MoveTuple, generate_legal
 from engine.search import find_best_move
 from engine.tt import TTable
 
@@ -60,8 +59,7 @@ MIN_MOVES_TO_GO = 28      # floor on the estimate once the game runs long
 # is load-bearing. As absolutes they sit at a fixed point on the wall clock
 # but a moving point in the game — engaging around move 60 of a 5+0 game but
 # move 39 of a 90-second test game — so a scaled test clock measures different
-# code paths than the ones that ship. Two overnight gates were lost to that
-# (CLAUDE.md, "the clock-fidelity trap").
+# code paths than the ones that ship (CLAUDE.md, "the clock-fidelity trap").
 LOW_CLOCK_FRACTION = 25.0 / 300.0
 LOW_CLOCK_MOVES_TO_GO = 30
 PANIC_CLOCK_FRACTION = 10.0 / 300.0
@@ -405,7 +403,9 @@ def handle_go(gs: GameState, tokens: list[str]) -> str:
 
 def main() -> None:
     """Read commands from stdin and answer on stdout until `quit`."""
-    gs = GameState()
+    # None after a rejected `position`: searching the previous position
+    # instead could answer with a move that is illegal in the real one.
+    gs: GameState | None = GameState()
 
     for line in sys.stdin:
         parts = line.strip().split()
@@ -433,10 +433,11 @@ def main() -> None:
             try:
                 gs = build_position(args)
             except ValueError as exc:
+                gs = None
                 print(f'info string {exc}')
 
         elif command == 'go':
-            best_uci = handle_go(gs, args)
+            best_uci = handle_go(gs, args) if gs is not None else '0000'
             print(f'bestmove {best_uci}')
 
         elif command == 'quit':
