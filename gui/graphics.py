@@ -5,7 +5,9 @@ This module also owns the two coordinate translations every other module uses,
 `board_to_screen` and `screen_to_board`, so board flipping and the bar offsets
 are handled in exactly one place. Never compute pixel coordinates elsewhere.
 """
+import functools
 from pathlib import Path
+
 import pygame as pg
 import config
 from engine.board import BP, EMPTY, GameState, INT_TO_CODE, Move
@@ -201,21 +203,11 @@ def load_eval_icons() -> None:
         )
 
 def cache_coordinate_fonts(coord_font: pg.font.Font) -> None:
-    """
-    Pre-render the rank and file labels, in both square colours, so drawing
-    the board is a blit rather than a text render per square.
-    """
-    for color_name in ('white', 'grey'):
-        text_color = config.board_colors[1] if color_name == 'white' else config.board_colors[0]
+    """Pre-render rank and file labels in each square color's contrasting color."""
+    for name, text_color in (('light', config.board_colors[1]), ('dark', config.board_colors[0])):
+        for label in [str(rank) for rank in range(1, 9)] + [chr(ord('a') + f) for f in range(8)]:
+            config.COORD_SURFACES[name][label] = coord_font.render(label, True, text_color)
 
-        # Ranks 1-8
-        for rank in range(1, 9):
-            config.COORD_SURFACES[color_name][str(rank)] = coord_font.render(str(rank), True, text_color)
-
-        # Files a-h
-        for file in range(8):
-            file_char = chr(ord('a') + file)
-            config.COORD_SURFACES[color_name][file_char] = coord_font.render(file_char, True, text_color)
 
 def draw_game_state(
     screen: pg.Surface,
@@ -225,42 +217,34 @@ def draw_game_state(
     board_flipped: bool,
     coord_font: pg.font.Font
 ) -> None:
-    """Draw the board, the last-move highlight, the pieces, and the selection."""
+    """Draw the board, highlights, check glow, pieces, and the selection's targets."""
     draw_board(screen, coord_font, board_flipped)
     highlight_last_move(screen, gs, board_flipped)
+    highlight_check(screen, gs, board_flipped)
+    highlight_selection(screen, gs, sq_selected, board_flipped)
     draw_pieces(screen, gs.board, board_flipped)
-    highlight_current_square(screen, gs, valid_moves, sq_selected, board_flipped)
+    draw_move_hints(screen, gs, valid_moves, sq_selected, board_flipped)
 
 
 def draw_board(screen: pg.Surface, coord_font: pg.font.Font, board_flipped: bool) -> None:
     """Draw the checkered squares and the edge coordinates."""
+    inset = 4
     for row in range(config.DIMENSION):
         for col in range(config.DIMENSION):
             color_index = (row + col) % 2
-            color = config.board_colors[color_index]
-
             x, y = board_to_screen(row, col, board_flipped)
             rect = pg.Rect(x, y, config.SQ_SIZE, config.SQ_SIZE)
-            pg.draw.rect(screen, color, rect)
+            pg.draw.rect(screen, config.board_colors[color_index], rect)
 
-            color_name = 'white' if color_index == 0 else 'grey'
+            labels = config.COORD_SURFACES['light' if color_index == 0 else 'dark']
             draw_row = (7 - row) if board_flipped else row
             draw_col = (7 - col) if board_flipped else col
-
-            # Ranks on the left edge
             if draw_col == 0:
-                rank_text = str(8 - row)
-                text_surf = config.COORD_SURFACES[color_name][rank_text]
-                screen.blit(text_surf, (rect.x + 2, rect.y + 2))
-
-            # Files on the bottom edge
+                screen.blit(labels[str(8 - row)], (rect.x + inset, rect.y + inset - 2))
             if draw_row == 7:
-                file_text = chr(ord('a') + col)
-                text_surf = config.COORD_SURFACES[color_name][file_text]
-                # Bottom-right corner of the square
-                text_x = rect.x + config.SQ_SIZE - text_surf.get_width() - 2
-                text_y = rect.y + config.SQ_SIZE - text_surf.get_height() - 2
-                screen.blit(text_surf, (text_x, text_y))
+                text = labels[chr(ord('a') + col)]
+                screen.blit(text, (rect.right - text.get_width() - inset,
+                                   rect.bottom - text.get_height() - inset + 2))
 
 
 def draw_pieces(screen: pg.Surface, board: list[list[int]], board_flipped: bool) -> None:
@@ -270,45 +254,76 @@ def draw_pieces(screen: pg.Surface, board: list[list[int]], board_flipped: bool)
             piece = board[row][col]
             if piece != EMPTY:
                 x, y = board_to_screen(row, col, board_flipped)
-                # config.IMAGES is keyed by the two-char code
-                image = config.IMAGES[INT_TO_CODE[piece]]
-                screen.blit(image, pg.Rect(x, y, config.SQ_SIZE, config.SQ_SIZE))
+                screen.blit(config.IMAGES[INT_TO_CODE[piece]], (x, y))
 
-def highlight_current_square(
+
+@functools.cache
+def _square_overlay(rgba: tuple[int, int, int, int], size: int) -> pg.Surface:
+    surface = pg.Surface((size, size), pg.SRCALPHA)
+    surface.fill(rgba)
+    return surface
+
+
+@functools.cache
+def _hint_overlays(size: int) -> tuple[pg.Surface, pg.Surface]:
+    """(dot for an empty target, corner ring for a capture), built once per size."""
+    dot = pg.Surface((size, size), pg.SRCALPHA)
+    pg.draw.circle(dot, config.MOVE_HINT, (size // 2, size // 2), round(size * 0.16))
+    ring = pg.Surface((size, size), pg.SRCALPHA)
+    pg.draw.circle(ring, config.MOVE_HINT, (size // 2, size // 2), size // 2, round(size * 0.09))
+    return dot, ring
+
+
+@functools.cache
+def _check_glow(size: int) -> pg.Surface:
+    """A red radial glow, strongest at the center, for a king in check."""
+    glow = pg.Surface((size, size), pg.SRCALPHA)
+    steps = size // 2
+    for i in range(steps, 0, -1):
+        alpha = round(230 * (1 - i / steps) ** 0.8)
+        pg.draw.circle(glow, (*config.CHECK_GLOW, alpha), (size // 2, size // 2), i)
+    return glow
+
+
+def highlight_selection(
+    screen: pg.Surface, gs: GameState, sq_selected: tuple[int, int] | None, board_flipped: bool
+) -> None:
+    """Tint the selected square when it holds a piece of the side to move."""
+    if sq_selected is None:
+        return
+    row, col = sq_selected
+    piece = gs.board[row][col]
+    if piece != EMPTY and (piece < BP) == gs.white_to_move:
+        screen.blit(_square_overlay(config.SELECTED_TINT, config.SQ_SIZE),
+                    board_to_screen(row, col, board_flipped))
+
+
+def draw_move_hints(
     screen: pg.Surface, gs: GameState, valid_moves: list[Move],
     sq_selected: tuple[int, int] | None, board_flipped: bool
 ) -> None:
-    """Highlight the selected square and mark where it can move."""
-    if sq_selected is not None:
-        row, col = sq_selected
-        piece = gs.board[row][col]
-        if piece != EMPTY and (piece < BP) == gs.white_to_move:
-            current_sq = pg.Surface((config.SQ_SIZE, config.SQ_SIZE))
-            current_sq.set_alpha(75)
-            current_sq.fill(pg.Color('yellow'))
+    """Mark the selected piece's legal targets: a dot, or a ring around a capture."""
+    if sq_selected is None:
+        return
+    dot, ring = _hint_overlays(config.SQ_SIZE)
+    for move in valid_moves:
+        if (move.start_row, move.start_col) == sq_selected:
+            capture = gs.board[move.end_row][move.end_col] != EMPTY or move.is_enpassant_move
+            screen.blit(ring if capture else dot,
+                        board_to_screen(move.end_row, move.end_col, board_flipped))
 
-            screen.blit(current_sq, board_to_screen(row, col, board_flipped))
 
-            for move in valid_moves:
-                if move.start_row == row and move.start_col == col:
-                    movable_indicator = pg.Surface((config.SQ_SIZE, config.SQ_SIZE), pg.SRCALPHA)
-                    movable_indicator.fill((0, 0, 0, 0))
-
-                    x_center, y_center = config.SQ_SIZE // 2, config.SQ_SIZE // 2
-                    radius = config.SQ_SIZE // 6
-                    transparent_green = (100, 180, 120, 175)
-                    pg.draw.circle(movable_indicator, transparent_green, (x_center, y_center), radius)
-
-                    screen.blit(movable_indicator, board_to_screen(move.end_row, move.end_col, board_flipped))
+def highlight_check(screen: pg.Surface, gs: GameState, board_flipped: bool) -> None:
+    """Glow under the king of the side to move when it is in check."""
+    if gs.in_check:
+        row, col = gs.white_king_location if gs.white_to_move else gs.black_king_location
+        screen.blit(_check_glow(config.SQ_SIZE), board_to_screen(row, col, board_flipped))
 
 
 def highlight_last_move(screen: pg.Surface, gs: GameState, board_flipped: bool) -> None:
     """Tint the start and end squares of the last move played."""
-    if len(gs.move_log) > 0:
-        last_move = gs.move_log[-1]
-        highlight_sq = pg.Surface((config.SQ_SIZE, config.SQ_SIZE))
-        highlight_sq.set_alpha(100)
-        highlight_sq.fill(pg.Color('yellow'))
-
-        screen.blit(highlight_sq, board_to_screen(last_move.start_row, last_move.start_col, board_flipped))
-        screen.blit(highlight_sq, board_to_screen(last_move.end_row, last_move.end_col, board_flipped))
+    if gs.move_log:
+        last = gs.move_log[-1]
+        tint = _square_overlay(config.LAST_MOVE_TINT, config.SQ_SIZE)
+        screen.blit(tint, board_to_screen(last.start_row, last.start_col, board_flipped))
+        screen.blit(tint, board_to_screen(last.end_row, last.end_col, board_flipped))

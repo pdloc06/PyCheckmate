@@ -101,3 +101,9 @@ def test_game_from_pgn_rejects_garbage():
     """Non-chess text raises a PgnError instead of crashing."""
     with pytest.raises(pgn.PgnError):
         pgn.game_from_pgn('hello world, this is not chess')
+
+
+def test_pgn_plays_on_past_an_unclaimed_threefold():
+    """A threefold flags the draw but must not empty the move list."""
+    gs = pgn.game_from_pgn('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 5. e4 *')
+    assert len(gs.move_log) == 9

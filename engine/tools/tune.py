@@ -104,7 +104,7 @@ EPD_BLOCK_SIZE = 512
 # 8 GB machine that caps parallel seeds at two.
 #
 # Swapping does not announce itself as a memory problem — it announces itself
-# as whatever was being timed. The SPRT harness lost a whole run to it.
+# as whatever was being timed.
 DEFAULT_EPD_LIMIT = 200_000
 
 # Fraction of *groups* held out — groups, not positions; see the docstring

@@ -15,6 +15,7 @@ engine searches from move one.
 
 Pure stdlib, like the rest of `engine/`.
 """
+import functools
 import json
 import random
 from pathlib import Path
@@ -22,14 +23,10 @@ from pathlib import Path
 # books/book.json sits at the repo root, beside the engine package
 _BOOK_PATH = Path(__file__).resolve().parent.parent / 'books' / 'book.json'
 
-# Loaded on the first probe. None means "not loaded"; an empty dict means
-# "loaded, no book" and is a valid cached result — no reload storms.
-_book: dict[int, list[tuple[str, int]]] | None = None
-
-
+@functools.cache
 def _load() -> dict[int, list[tuple[str, int]]]:
     """
-    Read `books/book.json` into a Zobrist key -> [(uci, weight)] dict.
+    Read `books/book.json` into a Zobrist key -> [(uci, weight)] dict, once.
 
     JSON keys are strings, so they are parsed back to the int keys the search
     uses. A missing file gives an empty book.
@@ -55,10 +52,7 @@ def in_book(zobrist_key: int) -> bool:
     bool
         False for every position when no book file is present.
     """
-    global _book
-    if _book is None:
-        _book = _load()
-    return zobrist_key in _book
+    return zobrist_key in _load()
 
 
 def book_move(zobrist_key: int, rng: random.Random) -> str | None:
@@ -78,10 +72,7 @@ def book_move(zobrist_key: int, rng: random.Random) -> str | None:
     str or None
         UCI notation, drawn in proportion to how often the corpus played it.
     """
-    global _book
-    if _book is None:
-        _book = _load()
-    entry = _book.get(zobrist_key)
+    entry = _load().get(zobrist_key)
     if not entry:
         return None
     moves = [uci for uci, _ in entry]

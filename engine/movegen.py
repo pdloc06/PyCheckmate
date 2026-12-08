@@ -6,10 +6,6 @@ Two phases:
 1. Generate pseudo-legal moves for each piece.
 2. Filter them through pin and check logic so only legal moves survive.
 
-These are free functions taking a `GameState`, not methods on it — that is what
-keeps `engine.board` free of any import of this module. Attack detection stayed
-in `board`, because pins and checks are properties of a position.
-
 The caller picks the output shape with `for_ai`:
 
 - `for_ai=False` returns `Move` objects, for the UI, SAN and the move log.
@@ -38,7 +34,7 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
         False returns `Move` objects with notation and draw-rule enforcement;
         True returns 5-tuples and skips draw-rule hashing.
     captures_only : bool, optional
-        Generate only noisy moves — captures, en passant, promotions — and
+        Generate only noisy moves (captures, en passant, promotions) and
         never materialize quiet ones. The quiescence fast path. Ignored while
         in check, so an empty result still reliably means checkmate.
 
@@ -134,13 +130,12 @@ def generate_legal(gs: GameState, for_ai: bool = False, captures_only: bool = Fa
         gs.is_checkmate = False
         gs.is_stalemate = False
 
-        # 50-move and threefold draws. Skipped for the AI: `make_ai_move`
-        # keeps no such logs, and hashing the board per node would dominate.
-        if not for_ai:
-            current_state = gs.get_board_state()
-            if gs.halfmove_clock >= 100 or gs.state_counts.get(current_state, 0) >= 3:
-                gs.is_stalemate = True
-                moves = []
+        # 50-move and threefold draws end the GUI game. The moves are still
+        # returned, so PGN and UCI move lists can play on past an unclaimed draw.
+        # Skipped for the AI: the search handles both rules itself.
+        if not for_ai and (gs.halfmove_clock >= 100
+                           or gs.zobrist_history.count(gs.zobrist_key) >= 3):
+            gs.is_stalemate = True
 
     # SAN disambiguation: when two identical pieces can reach a square, name
     # the file, else the rank, else both
@@ -179,7 +174,7 @@ def _all_pseudo_legal_moves(gs: GameState, for_ai: bool = False, captures_only: 
     for row, col in active_pieces:
         piece_type = PIECE_TYPE[board[row][col]]
         _MOVE_FUNCTIONS[piece_type](gs, row, col, possible_moves, for_ai, captures_only)
-        if piece_type == KING and not captures_only:  # castling is never a capture
+        if piece_type == KING and not captures_only:
             _castle_moves(gs, row, col, possible_moves, for_ai)
     return possible_moves
 
@@ -364,21 +359,19 @@ def _castle_moves(gs: GameState, row: int, col: int, possible_moves: list, for_a
     """
     Castling moves, if legal.
 
-    Both colours share one implementation — they differ only by home rank.
+    Both colors share one implementation — they differ only by home rank.
     A wing needs its right intact, empty squares between king and rook, the
     rook still home, and the king's path (its square plus the two it crosses)
     unattacked.
     """
     if gs.white_to_move:
         home, rook = 7, WR
-        home_square = gs.WHITE_KING_HOME_SQUARE
         king_side, queen_side = gs.white_castle_king_side, gs.white_castle_queen_side
     else:
         home, rook = 0, BR
-        home_square = gs.BLACK_KING_HOME_SQUARE
         king_side, queen_side = gs.black_castle_king_side, gs.black_castle_queen_side
 
-    if (row, col) != home_square:
+    if (row, col) != (home, 4):
         return
     board = gs.board
 

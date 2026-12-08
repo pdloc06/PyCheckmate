@@ -2,7 +2,7 @@
 The headless chess engine package: rules, search, and UCI plumbing.
 
 Nothing here imports pygame, so the package runs under any bare interpreter —
-including PyPy, whose JIT makes the search about twice as fast. The GUI talks
+including PyPy, whose JIT makes the search about 1.3x faster. The GUI talks
 to it through GameState/Move, or over UCI when PyPy is available.
 
 Modules

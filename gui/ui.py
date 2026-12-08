@@ -2,8 +2,6 @@
 Everything drawn that is not the board itself: the menus, the player bars,
 the move log, the control buttons, the promotion menu, and endgame badges.
 """
-import functools
-
 import pygame as pg
 import config
 from engine.board import BP, EMPTY, GameState, INT_TO_CODE, Move
@@ -11,16 +9,25 @@ from gui import graphics
 
 # Shared by draw_move_log and get_move_log_click_index, so rendering and click
 # hit-testing cannot drift apart
-LOG_TOP_PADDING = 5
-LOG_LINE_SPACING = 6
-# Space reserved for the control buttons; taller once "Review Game" joins them
-LOG_RESERVED_BOTTOM = 160
-LOG_RESERVED_BOTTOM_REVIEW = 200
+LOG_TOP_PADDING = 12
+LOG_LINE_SPACING = 10
+PANEL_PAD = 12
+BUTTON_HEIGHT = 38
+BUTTON_GAP = 8
+# Space reserved for the control buttons; one row taller once "Review Game" joins them
+LOG_RESERVED_BOTTOM = 3 * (BUTTON_HEIGHT + BUTTON_GAP) + PANEL_PAD + 24
+LOG_RESERVED_BOTTOM_REVIEW = LOG_RESERVED_BOTTOM + BUTTON_HEIGHT + BUTTON_GAP
 
 
 def _log_reserved_bottom(show_review: bool) -> int:
     """Pick the button-area height for the current game phase."""
     return LOG_RESERVED_BOTTOM_REVIEW if show_review else LOG_RESERVED_BOTTOM
+
+
+def log_columns(panel_left: int) -> tuple[int, int, int]:
+    """X of the move-number, White and Black columns in a move-log panel."""
+    white_x = panel_left + 56
+    return panel_left + PANEL_PAD + 4, white_x, white_x + (panel_left + config.MOVE_LOG_PANEL_WIDTH - white_x) // 2
 
 # Standard point values, not the engine's centipawns: only for the "+N" badge
 POINT_VALUES: dict[str, int] = {'Q': 9, 'R': 5, 'B': 3, 'N': 3, 'P': 1}
@@ -42,6 +49,7 @@ def draw_button(
     accent: bool = False,
     border: bool = False,
     radius: int = 8,
+    icon: str | None = None,
 ) -> None:
     """
     Draw one themed rounded button, the shared style of every screen.
@@ -63,18 +71,66 @@ def draw_button(
         Outline the button; the menus do, the in-game panel does not.
     radius : int, optional
         Corner radius: 8 in menus, 5 in the panel.
+    icon : str, optional
+        A `draw_icon` name, drawn left of the label, or centered without one.
     """
     hovered = mouse_pos is not None and rect.collidepoint(mouse_pos)
     if accent:
-        color = pg.Color('#77b52e') if hovered else config.THEME['accent']
+        color = config.THEME['accent_hover'] if hovered else config.THEME['accent']
     else:
         color = config.THEME['button_hover'] if hovered else config.THEME['button']
     pg.draw.rect(screen, color, rect, border_radius=radius)
     if border:
         pg.draw.rect(screen, config.THEME['border'], rect, 1, border_radius=radius)
-    if label is not None:
-        label_surf = font.render(label, True, config.THEME['text'])
-        screen.blit(label_surf, label_surf.get_rect(center=rect.center))
+    text_color = config.THEME['text']
+    label_surf = font.render(label, True, text_color) if label is not None else None
+    if icon is None:
+        if label_surf is not None:
+            screen.blit(label_surf, label_surf.get_rect(center=rect.center))
+        return
+    size = 14
+    if label_surf is None:
+        draw_icon(screen, icon, rect.center, size, text_color)
+        return
+    total = size + 8 + label_surf.get_width()
+    left = rect.centerx - total // 2
+    draw_icon(screen, icon, (left + size // 2, rect.centery), size, text_color)
+    screen.blit(label_surf, label_surf.get_rect(midleft=(left + size + 8, rect.centery)))
+
+
+def draw_icon(screen: pg.Surface, name: str, center: tuple[int, int], size: int,
+              color: pg.Color) -> None:
+    """
+    Draw a small line icon: 'prev', 'next', 'back', 'flip', 'restart' or 'review'.
+
+    Built from pygame primitives so no icon files or fonts are needed.
+    """
+    cx, cy = center
+    h = size // 2
+    width = 2
+    if name in ('prev', 'next', 'back'):
+        d = -1 if name in ('prev', 'back') else 1
+        tip = (cx + d * h // 2, cy)
+        pg.draw.lines(screen, color, False,
+                      [(cx - d * h // 2, cy - h), tip, (cx - d * h // 2, cy + h)], width + 1)
+        if name == 'back':
+            pg.draw.line(screen, color, tip, (cx + h, cy), width + 1)
+    elif name == 'flip':
+        # Two opposed arrows: up on the left, down on the right
+        for x, d in ((cx - h // 2, -1), (cx + h // 2, 1)):
+            pg.draw.line(screen, color, (x, cy - h), (x, cy + h), width)
+            tip_y = cy + d * h
+            pg.draw.polygon(screen, color, [(x, tip_y + d * 2), (x - 4, tip_y - d * 3), (x + 4, tip_y - d * 3)])
+    elif name == 'restart':
+        rect = pg.Rect(0, 0, size, size)
+        rect.center = center
+        pg.draw.arc(screen, color, rect, 0.6, 5.6, width)
+        tip = (rect.right - 1, cy - 3)
+        pg.draw.polygon(screen, color, [(tip[0] + 3, tip[1] - 5), (tip[0] - 4, tip[1] - 1), (tip[0] + 3, tip[1] + 3)])
+    elif name == 'review':
+        # A magnifier
+        pg.draw.circle(screen, color, (cx - 2, cy - 2), h - 2, width)
+        pg.draw.line(screen, color, (cx + h // 2 - 1, cy + h // 2 - 1), (cx + h, cy + h), width + 1)
 
 
 def compute_captured_material(board: list[list[int]]) -> tuple[dict[str, list[str]], int]:
@@ -142,16 +198,25 @@ def get_control_button_rects(
     tuple
         (menu, review, prev, next, restart, flip).
     """
+    left = config.BOARD_WIDTH + PANEL_PAD
+    width = config.MOVE_LOG_PANEL_WIDTH - 2 * PANEL_PAD
+    half = (width - BUTTON_GAP) // 2
+    step = BUTTON_HEIGHT + BUTTON_GAP
+
+    def row(n: int) -> int:
+        """Top of the n-th button row counted up from the bottom (0 = lowest)."""
+        return config.HEIGHT - PANEL_PAD - BUTTON_HEIGHT - n * step
+
+    prev_btn = pg.Rect(left, row(1), half, BUTTON_HEIGHT)
+    next_btn = pg.Rect(left + half + BUTTON_GAP, row(1), half, BUTTON_HEIGHT)
+    restart_btn = pg.Rect(left, row(0), half, BUTTON_HEIGHT)
+    flip_btn = pg.Rect(left + half + BUTTON_GAP, row(0), half, BUTTON_HEIGHT)
     if show_review:
-        menu_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 160, config.MOVE_LOG_PANEL_WIDTH - 20, 30)
-        review_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 120, config.MOVE_LOG_PANEL_WIDTH - 20, 30)
+        review_btn = pg.Rect(left, row(2), width, BUTTON_HEIGHT)
+        menu_btn = pg.Rect(left, row(3), width, BUTTON_HEIGHT)
     else:
-        menu_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 120, config.MOVE_LOG_PANEL_WIDTH - 20, 30)
         review_btn = pg.Rect(-100, -100, 0, 0)  # hidden: never drawn or hit
-    prev_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 80, (config.MOVE_LOG_PANEL_WIDTH - 30) // 2, 30)
-    next_btn = pg.Rect(config.BOARD_WIDTH + 20 + prev_btn.width, config.HEIGHT - 80, prev_btn.width, 30)
-    restart_btn = pg.Rect(config.BOARD_WIDTH + 10, config.HEIGHT - 40, config.MOVE_LOG_PANEL_WIDTH - 70, 30)
-    flip_btn = pg.Rect(config.BOARD_WIDTH + config.MOVE_LOG_PANEL_WIDTH - 50, config.HEIGHT - 40, 40, 30)
+        menu_btn = pg.Rect(left, row(2), width, BUTTON_HEIGHT)
 
     return menu_btn, review_btn, prev_btn, next_btn, restart_btn, flip_btn
 
@@ -168,7 +233,7 @@ def get_menu_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect]:
     The two play buttons form one group; Game Analysis sits a section gap
     below them, with a divider between.
     """
-    btn_width, btn_height, gap = 280, 52, 18
+    btn_width, btn_height, gap = 320, 56, 16
     center_x = config.WIDTH // 2
     first_y = config.HEIGHT // 2 - btn_height - gap // 2 + 10
 
@@ -186,14 +251,14 @@ def get_menu_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect]:
 
 def get_piece_set_button_rect() -> pg.Rect:
     """Rect for the piece-set selector, centered near the menu's bottom."""
-    rect = pg.Rect(0, 0, 240, 40)
+    rect = pg.Rect(0, 0, 260, 46)
     rect.centerx = config.WIDTH // 2
     rect.bottom = config.HEIGHT - 24
     return rect
 
 
 # Fixed rather than vertically centered, so the list always clears the header
-TIME_CONTROL_LIST_TOP = 190
+TIME_CONTROL_LIST_TOP = 220
 
 
 def get_time_control_button_rects() -> list[tuple[pg.Rect, str]]:
@@ -205,7 +270,7 @@ def get_time_control_button_rects() -> list[tuple[pg.Rect, str]]:
     list of tuple
         One `(rect, mode_name)` per entry in `config.GAME_MODES`, in order.
     """
-    btn_width, btn_height, gap = 280, 48, 14
+    btn_width, btn_height, gap = 320, 52, 12
     center_x = config.WIDTH // 2
     modes = list(config.GAME_MODES.keys())
 
@@ -220,7 +285,7 @@ def get_time_control_button_rects() -> list[tuple[pg.Rect, str]]:
 
 def get_back_button_rect() -> pg.Rect:
     """Rect for the Back button, anchored top-left."""
-    return pg.Rect(20, 20, 90, 34)
+    return pg.Rect(20, 20, 104, 38)
 
 
 def draw_time_control_menu(
@@ -232,13 +297,13 @@ def draw_time_control_menu(
     """Draw the menu where the player picks a time control, or no clock."""
     screen.fill(config.THEME['panel_bg'])
 
-    draw_button(screen, get_back_button_rect(), '< Back', button_font, mouse_pos, border=True)
+    draw_button(screen, get_back_button_rect(), 'Back', button_font, mouse_pos, border=True, icon='back')
 
     title_surf = title_font.render('PyCheckmate', True, config.THEME['text'])
-    screen.blit(title_surf, title_surf.get_rect(center=(config.WIDTH // 2, 80)))
+    screen.blit(title_surf, title_surf.get_rect(center=(config.WIDTH // 2, 110)))
 
     subtitle_surf = button_font.render('Choose a time control', True, config.THEME['text_muted'])
-    screen.blit(subtitle_surf, subtitle_surf.get_rect(center=(config.WIDTH // 2, 130)))
+    screen.blit(subtitle_surf, subtitle_surf.get_rect(center=(config.WIDTH // 2, 165)))
 
     for rect, mode in get_time_control_button_rects():
         initial_seconds, increment = config.GAME_MODES[mode]
@@ -257,10 +322,10 @@ def draw_main_menu(
 
     # Title and subtitle
     title_surf = title_font.render('PyCheckmate', True, config.THEME['text'])
-    screen.blit(title_surf, title_surf.get_rect(center=(config.WIDTH // 2, config.HEIGHT // 3 - 40)))
+    screen.blit(title_surf, title_surf.get_rect(center=(config.WIDTH // 2, config.HEIGHT // 3 - 50)))
 
     subtitle_surf = button_font.render('Choose your opponent', True, config.THEME['text_muted'])
-    screen.blit(subtitle_surf, subtitle_surf.get_rect(center=(config.WIDTH // 2, config.HEIGHT // 3 + 10)))
+    screen.blit(subtitle_surf, subtitle_surf.get_rect(center=(config.WIDTH // 2, config.HEIGHT // 3 + 6)))
 
     vs_ai_btn, two_players_btn, analysis_btn = get_menu_button_rects()
 
@@ -277,7 +342,7 @@ def draw_main_menu(
         (analysis_btn, 'Game Analysis'),
     )
     for rect, label in buttons:
-        draw_button(screen, rect, label, button_font, mouse_pos, border=True)
+        draw_button(screen, rect, label, button_font, mouse_pos, accent=rect is vs_ai_btn, border=True)
 
     # Piece-set selector: cycles the sets under pieces/, with a knight preview
     piece_btn = get_piece_set_button_rect()
@@ -288,7 +353,7 @@ def draw_main_menu(
     )
     knight = config.IMAGES.get('wN')
     if knight is not None:
-        preview = pg.transform.smoothscale(knight, (30, 30))
+        preview = pg.transform.smoothscale(knight, (32, 32))
         total_width = preview.get_width() + 8 + label_surf.get_width()
         preview_x = piece_btn.centerx - total_width // 2
         screen.blit(preview, (preview_x, piece_btn.centery - preview.get_height() // 2))
@@ -347,9 +412,7 @@ def draw_player_bars(
         pg.draw.rect(screen, bar_color, rect)
 
         # Which colour this player commands
-        swatch = pg.Rect(rect.x + 12, rect.y + (rect.height - 18) // 2, 18, 18)
-        pg.draw.rect(screen, pg.Color('white') if color == 'w' else pg.Color('black'), swatch, border_radius=4)
-        pg.draw.rect(screen, config.THEME['border'], swatch, 1, border_radius=4)
+        swatch = draw_color_swatch(screen, rect, color)
 
         name_surf = font.render(name, True, config.THEME['text'] if is_active else config.THEME['text_dim'])
         screen.blit(name_surf, (swatch.right + 10, rect.centery - name_surf.get_height() // 2))
@@ -372,7 +435,7 @@ def draw_player_bars(
         if clocks is not None:
             remaining = clocks[color]
             is_low = remaining <= CLOCK_LOW_SECONDS
-            clock_box = pg.Rect(0, 0, 64, 26)
+            clock_box = pg.Rect(0, 0, 84, 34)
             clock_box.midright = (rect.right - 12, rect.centery)
 
             if is_active and is_low:
@@ -383,7 +446,7 @@ def draw_player_bars(
                 box_color, text_color = config.THEME['clock_bg'], config.THEME['text_dim']
 
             pg.draw.rect(screen, box_color, clock_box, border_radius=6)
-            time_surf = font.render(format_clock(remaining), True, text_color)
+            time_surf = config.font(20, bold=True).render(format_clock(remaining), True, text_color)
             screen.blit(time_surf, time_surf.get_rect(center=clock_box.center))
         elif is_active:
             status = 'thinking...' if (ai_thinking and vs_ai and name == 'Computer') else 'to move'
@@ -392,13 +455,23 @@ def draw_player_bars(
                                       rect.centery - status_surf.get_height() // 2))
 
 
+def draw_color_swatch(screen: pg.Surface, bar: pg.Rect, color: str) -> pg.Rect:
+    """Draw the round color marker at a player bar's left edge; return its rect."""
+    radius = 10
+    center = (bar.x + PANEL_PAD + radius, bar.centery)
+    pg.draw.circle(screen, pg.Color('#f5f5f5') if color == 'w' else pg.Color('#111111'), center, radius)
+    pg.draw.circle(screen, config.THEME['border'], center, radius, 1)
+    return pg.Rect(center[0] - radius, center[1] - radius, 2 * radius, 2 * radius)
+
+
 def time_forfeit_banner(screen: pg.Surface, flag_fallen_color: str) -> None:
     """Banner announcing that `flag_fallen_color`'s clock reached zero."""
     loser = 'White' if flag_fallen_color == 'w' else 'Black'
     winner = 'Black' if flag_fallen_color == 'w' else 'White'
     center_x = config.BOARD_WIDTH // 2
     center_y = config.BOARD_TOP + config.BOARD_HEIGHT // 2
-    draw_badge(screen, f"{loser} flags, {winner} wins", pg.Color('white'), pg.Color('black'), center_x, center_y)
+    draw_badge(screen, f"{loser} flags, {winner} wins",
+               config.THEME['bar_bg'], config.THEME['text'], center_x, center_y)
 
 
 def draw_move_log(
@@ -454,8 +527,8 @@ def draw_move_log(
         row_rect = pg.Rect(config.BOARD_WIDTH, text_y, config.MOVE_LOG_PANEL_WIDTH, item_height)
         pg.draw.rect(screen, row_color, row_rect)
 
-        # Column positions
-        num_x, w_x, b_x = config.BOARD_WIDTH + 15, config.BOARD_WIDTH + 65, config.BOARD_WIDTH + 155
+        num_x, w_x, b_x = log_columns(config.BOARD_WIDTH)
+        cell_width = b_x - w_x - 6
 
         # Center the text in the row
         text_offset_y = text_y + (LOG_LINE_SPACING // 2)
@@ -466,7 +539,7 @@ def draw_move_log(
         # White's move
         is_w_selected = (i * 2 == current_move_index)
         if is_w_selected:
-            w_bg_rect = pg.Rect(w_x - 5, text_y, 80, item_height)
+            w_bg_rect = pg.Rect(w_x - 8, text_y + 2, cell_width, item_height - 4)
             pg.draw.rect(screen, config.THEME['panel_select'], w_bg_rect, border_radius=5)
             w_color = config.THEME['text']
         else:
@@ -479,7 +552,7 @@ def draw_move_log(
         if b_move:
             is_b_selected = (i * 2 + 1 == current_move_index)
             if is_b_selected:
-                b_bg_rect = pg.Rect(b_x - 5, text_y, 80, item_height)
+                b_bg_rect = pg.Rect(b_x - 8, text_y + 2, cell_width, item_height - 4)
                 pg.draw.rect(screen, config.THEME['panel_select'], b_bg_rect, border_radius=5)
                 b_color = config.THEME['text']
             else:
@@ -496,7 +569,7 @@ def draw_move_log(
         screen.blit(end_surface, (config.BOARD_WIDTH + 15, text_y))
     elif gs.is_stalemate:
         end_surface = font.render("1/2-1/2", True, config.THEME['text_muted'])
-        screen.blit(end_surface, (config.BOARD_WIDTH + 30, text_y))
+        screen.blit(end_surface, (config.BOARD_WIDTH + 15, text_y))
     elif gs.is_checkmate:
         end_text = "0-1" if gs.white_to_move else "1-0"
         end_surface = font.render(end_text, True, config.THEME['text_muted'])
@@ -506,13 +579,15 @@ def draw_move_log(
     menu_btn, review_btn, prev_btn, next_btn, restart_btn, flip_btn = \
         get_control_button_rects(show_review)
 
-    buttons = [menu_btn, prev_btn, next_btn, restart_btn, flip_btn]
-    labels = ["< Main Menu", "<", ">", "Restart Game", "Flip"]
+    buttons: list[tuple[pg.Rect, str | None, str]] = [
+        (menu_btn, 'Main Menu', 'back'), (prev_btn, None, 'prev'), (next_btn, None, 'next'),
+        (restart_btn, 'Restart', 'restart'), (flip_btn, 'Flip', 'flip'),
+    ]
     if show_review:
-        buttons.insert(1, review_btn)
-        labels.insert(1, "Review Game")
-    for btn, txt in zip(buttons, labels, strict=True):
-        draw_button(screen, btn, txt, font, radius=5)
+        buttons.insert(1, (review_btn, 'Review Game', 'review'))
+    mouse_pos = pg.mouse.get_pos()
+    for btn, txt, icon in buttons:
+        draw_button(screen, btn, txt, font, mouse_pos, radius=6, icon=icon)
 
 
 def get_move_log_click_index(
@@ -543,19 +618,19 @@ def get_move_log_click_index(
     int or None
         None when the click was outside the notation list.
     """
-    reserved_bottom = _log_reserved_bottom(show_review)
     y_offset = location[1] - LOG_TOP_PADDING
-    if not (0 < y_offset < config.MOVE_LOG_PANEL_HEIGHT - reserved_bottom + 20):
-        return None
-
     item_height = font.get_height() + LOG_LINE_SPACING
-    max_lines = (config.MOVE_LOG_PANEL_HEIGHT - reserved_bottom) // item_height
-    start_line = max(0, ((total_moves + 1) // 2) - max_lines)
+    max_lines = (config.MOVE_LOG_PANEL_HEIGHT - _log_reserved_bottom(show_review)) // item_height
+    line = y_offset // item_height
+    if y_offset < 0 or line >= max_lines:
+        return None  # above the list, or on the result line below it
 
     # Includes the scroll offset; the right column selects Black's half-move
-    return (start_line + y_offset // item_height) * 2 + (
-        0 if location[0] < config.BOARD_WIDTH + 120 else 1
+    start_line = max(0, ((total_moves + 1) // 2) - max_lines)
+    index = (start_line + line) * 2 + (
+        0 if location[0] < log_columns(config.BOARD_WIDTH)[2] - 8 else 1
     )
+    return index if index < total_moves else None
 
 
 def get_promotion_menu_rects(
@@ -670,13 +745,13 @@ def winning_animation(
     lose_x, lose_y = graphics.board_to_screen(lose_loc[0], lose_loc[1], board_flipped)
 
     # Tint each king's square
-    for pos, rgb in [((lose_x, lose_y), (255, 0, 0, 150)), ((win_x, win_y), (100, 200, 100, 150))]:
+    for pos, rgb in [((lose_x, lose_y), (*config.CHECK_GLOW, 140)), ((win_x, win_y), (98, 153, 36, 140))]:
         surf = pg.Surface((config.SQ_SIZE, config.SQ_SIZE), pg.SRCALPHA)
         surf.fill(rgb)
         screen.blit(surf, pos)
 
-    draw_badge(screen, "Winner", pg.Color('white'), pg.Color('green'), win_x + config.SQ_SIZE, win_y)
-    draw_badge(screen, "Checkmate", pg.Color('red'), pg.Color('white'), lose_x + config.SQ_SIZE, lose_y)
+    draw_badge(screen, "Winner", config.THEME['accent'], config.THEME['text'], win_x + config.SQ_SIZE, win_y)
+    draw_badge(screen, "Checkmate", config.THEME['clock_low_bg'], config.THEME['text'], lose_x + config.SQ_SIZE, lose_y)
 
 def stalemate_animation(screen: pg.Surface, gs: GameState, board_flipped: bool) -> None:
     """Grey out both kings and badge them Draw."""
@@ -686,19 +761,7 @@ def stalemate_animation(screen: pg.Surface, gs: GameState, board_flipped: bool) 
     for king_location in [gs.white_king_location, gs.black_king_location]:
         x, y = graphics.board_to_screen(king_location[0], king_location[1], board_flipped)
         screen.blit(gray_surface, (x, y))
-        draw_badge(screen, "Draw", pg.Color('white'), pg.Color('black'), x + config.SQ_SIZE, y)
-
-@functools.cache
-def _badge_font() -> pg.font.Font:
-    """
-    The badge font, loaded once.
-
-    Building it inside `draw_badge` would repeat a `SysFont` lookup and face
-    load dozens of times a second, for as long as the end-of-game screen is
-    up, to draw a string that never changes.
-    """
-    return pg.font.SysFont('Helvetica', 14, bold=True)
-
+        draw_badge(screen, "Draw", config.THEME['bar_bg'], config.THEME['text'], x + config.SQ_SIZE, y)
 
 def draw_badge(
     screen: pg.Surface,
@@ -720,7 +783,7 @@ def draw_badge(
     center_x, center_y : int
         Where to center it, before clamping.
     """
-    text_surface = _badge_font().render(text, True, text_color)
+    text_surface = config.font(14, bold=True).render(text, True, text_color)
     text_rect = text_surface.get_rect()
 
     padding_x, padding_y = 12, 6

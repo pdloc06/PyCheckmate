@@ -346,7 +346,7 @@ def run_review(
     # board_to_screen handles the rest
     config.BOARD_LEFT = config.EVAL_BAR_WIDTH
     screen = pg.display.set_mode((config.EVAL_BAR_WIDTH + config.WIDTH, config.HEIGHT))
-    eval_font = pg.font.SysFont('Arial', 11, bold=True)
+    eval_font = config.font(11, bold=True)
 
     # Rewind to the start; that FEN seeds the analyser
     all_moves: list[board.Move] = list(gs.move_log)
@@ -643,9 +643,11 @@ def run_review(
             review.draw_move_badge(screen, shown_move, shown_tag, board_flipped)
         if current_eval is not None and current_eval.best_move is not None:
             review.draw_best_move_arrow(screen, current_eval.best_move, board_flipped)
-        if gs.is_checkmate or gs.is_stalemate:
-            # Only a line's final position can be terminal, and the flags
-            # are refreshed on every navigation
+        # Badges only at the end of the active line: an imported game can pass
+        # through an unclaimed threefold and play on
+        at_line_end = (var_cursor == len(var_moves) if var_worker is not None
+                       else cursor == len(all_moves))
+        if at_line_end and (gs.is_checkmate or gs.is_stalemate):
             review.draw_end_badges(screen, gs, board_flipped)
 
         pg.display.flip()
@@ -723,7 +725,7 @@ def run_game(
         nonlocal ai_thinking, search_generation
         search_generation += 1
         ai_thinking = False
-        # The board changed under the fallback engine, so drop its warm table
+        # The fallback table has no size cap; this is what bounds it
         _ai_transposition_table.clear()
 
     def is_human_turn() -> bool:
@@ -1018,12 +1020,12 @@ def main() -> None:
     screen = pg.display.set_mode((config.WIDTH, config.HEIGHT))
     pg.display.set_caption('PyCheckmate')
     clock = pg.time.Clock()
-    screen.fill(pg.Color('white'))
+    screen.fill(config.THEME['panel_bg'])
 
-    move_log_font = pg.font.SysFont('Arial', 16, False, False)
-    coord_font = pg.font.SysFont('Arial', 12, bold=True)
-    title_font = pg.font.SysFont('Arial', 48, bold=True)
-    bar_font = pg.font.SysFont('Arial', 16, bold=True)
+    move_log_font = config.font(16)
+    coord_font = config.font(13, bold=True)
+    title_font = config.font(52, bold=True)
+    bar_font = config.font(17, bold=True)
 
     # Assets
     graphics.load_pieces_images()
