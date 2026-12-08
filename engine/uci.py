@@ -59,8 +59,7 @@ MIN_MOVES_TO_GO = 28      # floor on the estimate once the game runs long
 # is load-bearing. As absolutes they sit at a fixed point on the wall clock
 # but a moving point in the game — engaging around move 60 of a 5+0 game but
 # move 39 of a 90-second test game — so a scaled test clock measures different
-# code paths than the ones that ship. Two overnight gates were lost to that
-# (CLAUDE.md, "the clock-fidelity trap").
+# code paths than the ones that ship (CLAUDE.md, "the clock-fidelity trap").
 LOW_CLOCK_FRACTION = 25.0 / 300.0
 LOW_CLOCK_MOVES_TO_GO = 30
 PANIC_CLOCK_FRACTION = 10.0 / 300.0

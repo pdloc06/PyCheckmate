@@ -10,7 +10,7 @@ of a position and `make_move` needs them to annotate check for SAN.
 Generating moves lives in `engine.movegen`, which imports from here. Nothing
 in this module may import `movegen`.
 
-The board is a 8x8 list of small ints: 0 empty, 1-6 White, 7-12 Black, so
+The board is an 8x8 list of small ints: 0 empty, 1-6 White, 7-12 Black, so
 `0 < piece < 7` tests color and `PIECE_TYPE[piece]` gives a color-independent
 1-6 type index. Row 0 is rank 8 (Black's home). The old 'wP'/'--' string codes
 survive only at the FEN, SAN/UCI and GUI boundaries, via `CODE_TO_INT` /
