@@ -346,7 +346,7 @@ def run_review(
     # board_to_screen handles the rest
     config.BOARD_LEFT = config.EVAL_BAR_WIDTH
     screen = pg.display.set_mode((config.EVAL_BAR_WIDTH + config.WIDTH, config.HEIGHT))
-    eval_font = pg.font.SysFont('Arial', 11, bold=True)
+    eval_font = config.font(11, bold=True)
 
     # Rewind to the start; that FEN seeds the analyser
     all_moves: list[board.Move] = list(gs.move_log)
@@ -1018,12 +1018,12 @@ def main() -> None:
     screen = pg.display.set_mode((config.WIDTH, config.HEIGHT))
     pg.display.set_caption('PyCheckmate')
     clock = pg.time.Clock()
-    screen.fill(pg.Color('white'))
+    screen.fill(config.THEME['panel_bg'])
 
-    move_log_font = pg.font.SysFont('Arial', 16, False, False)
-    coord_font = pg.font.SysFont('Arial', 12, bold=True)
-    title_font = pg.font.SysFont('Arial', 48, bold=True)
-    bar_font = pg.font.SysFont('Arial', 16, bold=True)
+    move_log_font = config.font(16)
+    coord_font = config.font(13, bold=True)
+    title_font = config.font(52, bold=True)
+    bar_font = config.font(17, bold=True)
 
     # Assets
     graphics.load_pieces_images()
