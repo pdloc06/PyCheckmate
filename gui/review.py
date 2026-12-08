@@ -16,21 +16,17 @@ from gui import graphics, ui
 
 # Move-list layout: like ui.draw_move_log, plus an icon column before each
 # move's text
-REVIEW_LOG_TOP = 56               # below the panel header
-REVIEW_LOG_LINE_SPACING = 6
-REVIEW_LOG_RESERVED_BOTTOM = 130  # space reserved for the nav buttons
-VARIATION_BAR_HEIGHT = 30         # the "Back to game" strip
+REVIEW_LOG_TOP = 72               # below the panel header
+REVIEW_LOG_LINE_SPACING = 10
+REVIEW_LOG_RESERVED_BOTTOM = 3 * (ui.BUTTON_HEIGHT + ui.BUTTON_GAP) + ui.PANEL_PAD + 8
+VARIATION_BAR_HEIGHT = 44         # the "Back to game" strip
 
 # A variation being explored: (base, moves, worker, cursor) — the mainline
 # index it branched from, its moves, its own analyser, and how many of those
 # moves are currently on the board.
 Variation = tuple[int, list[board.Move], analysis.GameAnalysis, int]
 
-# X offsets in the panel: move number, then icon + text per colour column
-_NUM_X = 8
-_WHITE_ICON_X = 44
-_BLACK_ICON_X = 144
-_ICON_TEXT_GAP = 4
+_ICON_TEXT_GAP = 6
 
 # Near-white and near-black, so the bar reads as "how much of the game belongs
 # to each side"
@@ -45,12 +41,15 @@ def panel_x() -> int:
 
 def get_review_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect, pg.Rect]:
     """Rects for the review buttons: (exit, prev, next, flip)."""
-    x = panel_x()
-    width = config.MOVE_LOG_PANEL_WIDTH
-    exit_btn = pg.Rect(x + 10, config.HEIGHT - 120, width - 20, 30)
-    prev_btn = pg.Rect(x + 10, config.HEIGHT - 80, (width - 30) // 2, 30)
-    next_btn = pg.Rect(x + 20 + prev_btn.width, config.HEIGHT - 80, prev_btn.width, 30)
-    flip_btn = pg.Rect(x + 10, config.HEIGHT - 40, width - 20, 30)
+    left = panel_x() + ui.PANEL_PAD
+    width = config.MOVE_LOG_PANEL_WIDTH - 2 * ui.PANEL_PAD
+    half = (width - ui.BUTTON_GAP) // 2
+    step = ui.BUTTON_HEIGHT + ui.BUTTON_GAP
+    bottom = config.HEIGHT - ui.PANEL_PAD - ui.BUTTON_HEIGHT
+    exit_btn = pg.Rect(left, bottom - 2 * step, width, ui.BUTTON_HEIGHT)
+    prev_btn = pg.Rect(left, bottom - step, half, ui.BUTTON_HEIGHT)
+    next_btn = pg.Rect(left + half + ui.BUTTON_GAP, bottom - step, half, ui.BUTTON_HEIGHT)
+    flip_btn = pg.Rect(left, bottom, width, ui.BUTTON_HEIGHT)
     return exit_btn, prev_btn, next_btn, flip_btn
 
 
@@ -96,8 +95,8 @@ def get_variation_back_rect() -> pg.Rect:
     variation is open. Clicking it abandons the variation.
     """
     return pg.Rect(
-        panel_x() + 10, REVIEW_LOG_TOP,
-        config.MOVE_LOG_PANEL_WIDTH - 20, VARIATION_BAR_HEIGHT - 6
+        panel_x() + ui.PANEL_PAD, REVIEW_LOG_TOP,
+        config.MOVE_LOG_PANEL_WIDTH - 2 * ui.PANEL_PAD, VARIATION_BAR_HEIGHT - 8
     )
 
 
@@ -173,6 +172,8 @@ def _draw_move_rows(
         Global index of `moves[0]`; 0 for the mainline.
     """
     x = panel_x()
+    num_x, white_x, black_x = ui.log_columns(x)
+    cell_width = black_x - white_x - 6
     item_height = font.get_height() + REVIEW_LOG_LINE_SPACING
     first_line, total_lines, start_offset, max_lines = _rows_geometry(
         len(moves), first_global, selected, item_height, top_y
@@ -189,19 +190,19 @@ def _draw_move_rows(
         text_offset_y = text_y + REVIEW_LOG_LINE_SPACING // 2
 
         num_surf = font.render(f'{line + 1}.', True, config.THEME['text_muted'])
-        screen.blit(num_surf, (x + _NUM_X, text_offset_y))
+        screen.blit(num_surf, (num_x, text_offset_y))
 
-        for half, icon_x in ((0, _WHITE_ICON_X), (1, _BLACK_ICON_X)):
+        for half, cell_x in ((0, white_x), (1, black_x)):
             index = line * 2 + half - first_global
             if not 0 <= index < len(moves):
                 continue  # e.g. a variation starting on Black's move
 
             is_selected = index == selected
             if is_selected:
-                select_rect = pg.Rect(x + icon_x - 4, text_y, 96, item_height)
+                select_rect = pg.Rect(cell_x - 8, text_y + 2, cell_width, item_height - 4)
                 pg.draw.rect(screen, config.THEME['panel_select'], select_rect, border_radius=5)
 
-            text_x = x + icon_x
+            text_x = cell_x
             tag = tags[index] if index < len(tags) else None
             if tag is not None and tag in config.EVAL_ICONS_LOG:
                 icon = config.EVAL_ICONS_LOG[tag]
@@ -250,8 +251,8 @@ def draw_review_panel(
 
     # Header: analysis progress, or the final accuracies. A variation
     # reports its own analyser.
-    title_surf = font.render('Game Review', True, config.THEME['text'])
-    screen.blit(title_surf, (x + 10, 8))
+    title_surf = config.font(20, bold=True).render('Game Review', True, config.THEME['text'])
+    screen.blit(title_surf, (x + ui.PANEL_PAD, 12))
     active_analysis = variation[2] if variation is not None else game_analysis
     if not active_analysis.done:
         status = (
@@ -269,7 +270,7 @@ def draw_review_panel(
         status = 'Exploring a variation'
     if status:
         status_surf = font.render(status, True, config.THEME['text_muted'])
-        screen.blit(status_surf, (x + 10, 30))
+        screen.blit(status_surf, (x + ui.PANEL_PAD, 42))
 
     if variation is None:
         _draw_move_rows(
@@ -277,7 +278,8 @@ def draw_review_panel(
         )
     else:
         base, var_moves, var_worker, var_cursor = variation
-        ui.draw_button(screen, get_variation_back_rect(), '< Back to game', font, radius=5)
+        ui.draw_button(screen, get_variation_back_rect(), 'Back to game', font,
+                       pg.mouse.get_pos(), radius=6, icon='back')
         _draw_move_rows(
             screen, var_moves, var_worker.tags, var_cursor - 1, font,
             REVIEW_LOG_TOP + VARIATION_BAR_HEIGHT, base
@@ -285,13 +287,14 @@ def draw_review_panel(
 
     # Nav buttons
     exit_btn, prev_btn, next_btn, flip_btn = get_review_button_rects()
-    for btn, label in (
-        (exit_btn, '< Exit Review'),
-        (prev_btn, '<'),
-        (next_btn, '>'),
-        (flip_btn, 'Flip Board'),
+    mouse_pos = pg.mouse.get_pos()
+    for btn, label, icon in (
+        (exit_btn, 'Exit Review', 'back'),
+        (prev_btn, None, 'prev'),
+        (next_btn, None, 'next'),
+        (flip_btn, 'Flip Board', 'flip'),
     ):
-        ui.draw_button(screen, btn, label, font, radius=5)
+        ui.draw_button(screen, btn, label, font, mouse_pos, radius=6, icon=icon)
 
 
 def get_review_log_click_index(
@@ -346,7 +349,7 @@ def get_review_log_click_index(
     if line_offset >= min(start_offset + max_lines, total_lines):
         return None
 
-    half = 0 if location[0] < panel_x() + _BLACK_ICON_X else 1
+    half = 0 if location[0] < ui.log_columns(panel_x())[2] - 8 else 1
     index = (first_line + line_offset) * 2 + half - first_global
     return index if 0 <= index < count else None
 
@@ -519,10 +522,7 @@ def draw_review_bars(screen: pg.Surface, gs: board.GameState, font: pg.font.Font
         bar_color = config.THEME['bar_active'] if is_active else config.THEME['bar_bg']
         pg.draw.rect(screen, bar_color, rect)
 
-        swatch = pg.Rect(rect.x + 12, rect.y + (rect.height - 18) // 2, 18, 18)
-        pg.draw.rect(screen, pg.Color('white') if color == 'w' else pg.Color('black'), swatch,
-                     border_radius=4)
-        pg.draw.rect(screen, config.THEME['border'], swatch, 1, border_radius=4)
+        swatch = ui.draw_color_swatch(screen, rect, color)
 
         name = 'White' if color == 'w' else 'Black'
         name_surf = font.render(name, True, config.THEME['text'] if is_active else config.THEME['text_dim'])
@@ -539,11 +539,11 @@ def draw_review_bars(screen: pg.Surface, gs: board.GameState, font: pg.font.Font
 # ----------------------------------------------------------------------
 def get_import_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect, pg.Rect]:
     """Rects for the import buttons: (back, paste, clear, analyze)."""
-    back_btn = pg.Rect(20, 20, 90, 34)
+    back_btn = ui.get_back_button_rect()
     box = get_import_text_box()
-    paste_btn = pg.Rect(box.x, box.bottom + 12, 110, 32)
-    clear_btn = pg.Rect(box.x + 120, box.bottom + 12, 110, 32)
-    analyze_btn = pg.Rect(0, 0, 200, 44)
+    paste_btn = pg.Rect(box.x, box.bottom + 12, 120, 38)
+    clear_btn = pg.Rect(box.x + 132, box.bottom + 12, 120, 38)
+    analyze_btn = pg.Rect(0, 0, 220, 50)
     analyze_btn.centerx = config.WIDTH // 2
     analyze_btn.top = box.bottom + 60
     return back_btn, paste_btn, clear_btn, analyze_btn
@@ -551,7 +551,7 @@ def get_import_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect, pg.Rect]:
 
 def get_import_text_box() -> pg.Rect:
     """Rect of the FEN/PGN text area."""
-    return pg.Rect(40, 140, config.WIDTH - 80, 250)
+    return pg.Rect(60, 180, config.WIDTH - 120, 320)
 
 
 def draw_import_menu(
@@ -579,11 +579,11 @@ def draw_import_menu(
     screen.fill(config.THEME['panel_bg'])
 
     title_surf = title_font.render('Game Analysis', True, config.THEME['text'])
-    screen.blit(title_surf, title_surf.get_rect(center=(config.WIDTH // 2, 70)))
+    screen.blit(title_surf, title_surf.get_rect(center=(config.WIDTH // 2, 100)))
     subtitle = font.render(
         'Paste a FEN or a PGN, then hit Analyze', True, config.THEME['text_muted']
     )
-    screen.blit(subtitle, subtitle.get_rect(center=(config.WIDTH // 2, 115)))
+    screen.blit(subtitle, subtitle.get_rect(center=(config.WIDTH // 2, 148)))
 
     # Shows the tail of the buffer; a long PGN will not fit whole
     box = get_import_text_box()
@@ -604,16 +604,16 @@ def draw_import_menu(
         screen.blit(hint, (box.x + 10, box.y + 8))
 
     back_btn, paste_btn, clear_btn, analyze_btn = get_import_button_rects()
-    for btn, label, accent in (
-        (back_btn, '< Back', False),
-        (paste_btn, 'Paste', False),
-        (clear_btn, 'Clear', False),
-        (analyze_btn, 'Analyze', True),
+    for btn, label, accent, icon in (
+        (back_btn, 'Back', False, 'back'),
+        (paste_btn, 'Paste', False, None),
+        (clear_btn, 'Clear', False, None),
+        (analyze_btn, 'Analyze', True, 'review'),
     ):
-        ui.draw_button(screen, btn, label, font, mouse_pos, accent=accent, border=True)
+        ui.draw_button(screen, btn, label, font, mouse_pos, accent=accent, border=True, icon=icon)
 
     if error:
-        error_surf = font.render(error, True, pg.Color('#e06c5c'))
+        error_surf = font.render(error, True, config.THEME['danger'])
         screen.blit(error_surf, error_surf.get_rect(
             centerx=config.WIDTH // 2, top=analyze_btn.bottom + 14
         ))
