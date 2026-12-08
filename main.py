@@ -723,8 +723,6 @@ def run_game(
         nonlocal ai_thinking, search_generation
         search_generation += 1
         ai_thinking = False
-        # The board changed under the fallback engine, so drop its warm table
-        _ai_transposition_table.clear()
 
     def is_human_turn() -> bool:
         """Is the side to move controlled by a human?"""
