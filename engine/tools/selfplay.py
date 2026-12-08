@@ -75,12 +75,12 @@ def random_opening(plies: int, rng: random.Random) -> list[str]:
         line: list[str] = []
         for _ in range(plies):
             moves = generate_legal(gs)
-            if not moves:
+            if not moves or gs.is_stalemate:
                 break            # dead line: redraw
             move = rng.choice(moves)
             line.append(move.get_uci_notation())
             gs.make_move(move, annotate=False)
-        if len(line) == plies and generate_legal(gs):
+        if len(line) == plies and generate_legal(gs) and not gs.is_stalemate:
             return line
     raise RuntimeError(
         f'could not draw a live {plies}-ply opening in {BOOK_ATTEMPTS} attempts')
@@ -148,9 +148,11 @@ def play_game(white: UciEngineClient, black: UciEngineClient,
         played.append(uci_move)
 
     while True:
-        moves = generate_legal(gs)  # UI path: sets gs.in_check and folds
-        if not moves:                 #   50-move / threefold into an empty list
-            return ('checkmate' if gs.in_check else 'draw/stalemate', len(played), None)
+        moves = generate_legal(gs)  # UI path: sets the in_check and stalemate flags
+        if gs.is_checkmate:
+            return ('checkmate', len(played), None)
+        if gs.is_stalemate:         # stalemate, 50-move rule or threefold
+            return ('draw/stalemate', len(played), None)
         if len(played) >= MAX_PLIES:
             return ('move-cap', len(played), None)
 

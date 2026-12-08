@@ -133,6 +133,7 @@ ASPIRATION_MAX = 1000
 # Static exchange evaluation. The king's notional value is huge so the swap
 # never "wins" by recapturing into a defended square, which would be illegal.
 _SEE_KING_VALUE = 10_000
+# Not DIAGONAL_DIRECTIONS: a different ray order changes which attacker SEE finds first
 _SEE_DIAGONALS = ((-1, -1), (-1, 1), (1, -1), (1, 1))
 
 # Precomputed rays, as in `_MOBILITY_RAYS`: the attacker scan walks these for

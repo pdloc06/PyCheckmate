@@ -114,7 +114,7 @@ def architecture(c: dict) -> str:
     b += node(c, 256, 72, 152, 'main.py', 'event loops')
     b += node(c, 448, 72, 152, 'uci_client.py', 'spawns the engine')
     b += node(c, 648, 72, 152, 'lichess-bot', 'external bridge', external=True)
-    b += node(c, 532, 204, 200, 'uci.py', 'one entry · book, then search', focal=True)
+    b += node(c, 532, 204, 200, 'uci.py', 'book, then search', focal=True)
     b += node(c, 64, 320, 152, 'search.py', 'alpha-beta · TT')
     b += node(c, 256, 320, 152, 'eval.py', 'score a position')
     b += node(c, 448, 320, 152, 'movegen.py', 'legal moves')
@@ -122,7 +122,7 @@ def architecture(c: dict) -> str:
     b += legend(c, 416, [
         (f'      <path d="M {{x}},{{ym}} h 20" stroke="{m}" stroke-width="1.2"/>', 'imports / calls'),
         (f'      <path d="M {{x}},{{ym}} h 20" stroke="{lk}" stroke-width="1.2"/>', 'text over a pipe (process boundary)'),
-        (f'      <rect x="{{x}}" y="{{y}}" width="20" height="10" rx="2" fill="rgba({c["accent_rgb"]},0.08)" stroke="{a}" stroke-width="1"/>', 'the single entry point'),
+        (f'      <rect x="{{x}}" y="{{y}}" width="20" height="10" rx="2" fill="rgba({c["accent_rgb"]},0.08)" stroke="{a}" stroke-width="1"/>', 'the UCI entry point'),
         (f'      <rect x="{{x}}" y="{{y}}" width="20" height="10" rx="2" fill="none" stroke="rgba({c["ink_rgb"]},0.45)" stroke-dasharray="4,3"/>', 'not in this repo'),
     ])
     return b
