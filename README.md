@@ -13,8 +13,8 @@ records every mistake along the way.
 ![Python](https://img.shields.io/badge/python-3.14-3776ab?style=flat-square)
 ![Engine dependencies](https://img.shields.io/badge/engine%20dependencies-0-1baf7a?style=flat-square)
 ![Runtime](https://img.shields.io/badge/runs%20on-CPython%20or%20PyPy-4a3aa7?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-161%20passing-1baf7a?style=flat-square)
-![mypy](https://img.shields.io/badge/mypy-strict-2a78d6?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-162%20passing-1baf7a?style=flat-square)
+![mypy](https://img.shields.io/badge/mypy-checked-2a78d6?style=flat-square)
 ![ruff](https://img.shields.io/badge/ruff-clean-d7ff64?style=flat-square)
 
 <p align="center">
@@ -88,7 +88,7 @@ Any Python 3.10+ works: `uv sync --no-managed-python -p 3.13`.
 | Move | Click a piece, then a square |
 | Undo / restart | `Ctrl`/`Cmd` + `Z` / `R` |
 | Flip | **Flip** (vs the computer, this also swaps your color) |
-| Browse moves | Click the move log, or `<` / `>` |
+| Browse moves | Click the move log, or the arrow buttons |
 
 ## How it works
 
@@ -98,8 +98,9 @@ Any Python 3.10+ works: `uv sync --no-managed-python -p 3.13`.
 </picture>
 
 - **`engine/` never imports pygame.** That is what lets it run under PyPy, in its
-  own process. The GUI and lichess-bot both talk to the same `uci.py`, so the bot
-  and the desktop game are the same engine.
+  own process. The GUI gets its moves from the same `uci.py` that lichess-bot
+  uses, so the bot and the desktop opponent are the same engine. Review analysis
+  and PGN import run in-process.
 - **Imports go one way**: `search → eval → movegen → board`. If PyPy is missing,
   the GUI calls the search in-process instead.
 - **Two move pipelines.** The GUI uses rich `Move` objects with full logs; the
@@ -156,7 +157,7 @@ it kept meeting much stronger bots. The fix was one config line.
 
 ```bash
 uv run pytest tests/ -q                              # tests
-uv run mypy main.py config.py engine/ gui/ tests/    # types (strict)
+uv run mypy main.py config.py engine/ gui/ tests/    # types
 uv run ruff check .                                  # lint
 uv run --no-project python -m engine.tools.bench     # node counts + speed
 uv run --no-project python -m engine.uci             # talk UCI to the engine

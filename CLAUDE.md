@@ -81,7 +81,7 @@ Judge every engine change by measurement, with the instrument that fits the kind
 
 | Kind of change | Instrument | Rule |
 | --- | --- | --- |
-| Score-neutral (speedups, provably equivalent pruning) | `bench` | Node totals must be **identical** (currently 110,203). Time: best-of-5, back to back, trust only disjoint ranges. |
+| Score-neutral (speedups, provably equivalent pruning) | `bench` | Node totals must be **identical** (110,203 on CPython; PyPy counts differ). Time: best-of-5, back to back, trust only disjoint ranges. |
 | Changes play (eval, pruning, ordering, clock) | SPRT via `sprt.py` against `git worktree add /tmp/baseline master` | Never a fixed-size match. One change in flight at a time. |
 | Absolute strength | `calibrate.py` | After every milestone |
 

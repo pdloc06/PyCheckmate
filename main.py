@@ -643,9 +643,11 @@ def run_review(
             review.draw_move_badge(screen, shown_move, shown_tag, board_flipped)
         if current_eval is not None and current_eval.best_move is not None:
             review.draw_best_move_arrow(screen, current_eval.best_move, board_flipped)
-        if gs.is_checkmate or gs.is_stalemate:
-            # Only a line's final position can be terminal, and the flags
-            # are refreshed on every navigation
+        # Badges only at the end of the active line: an imported game can pass
+        # through an unclaimed threefold and play on
+        at_line_end = (var_cursor == len(var_moves) if var_worker is not None
+                       else cursor == len(all_moves))
+        if at_line_end and (gs.is_checkmate or gs.is_stalemate):
             review.draw_end_badges(screen, gs, board_flipped)
 
         pg.display.flip()
@@ -723,6 +725,8 @@ def run_game(
         nonlocal ai_thinking, search_generation
         search_generation += 1
         ai_thinking = False
+        # The fallback table has no size cap; this is what bounds it
+        _ai_transposition_table.clear()
 
     def is_human_turn() -> bool:
         """Is the side to move controlled by a human?"""

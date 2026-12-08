@@ -8,7 +8,7 @@ Two rules apply to every item:
 
 - **One change in flight at a time.**
 - **Name the instrument before writing code.** `bench` for score-neutral changes,
-  SPRT (`engine/tools/sprt.py`, 60+0.6 or longer) for anything that can change a
+  SPRT (`engine/tools/sprt.py`, 60+0 or longer) for anything that can change a
   move. See [CLAUDE.md](../CLAUDE.md#measuring-engine-changes).
 
 The list was checked against the code in December 2026. Items that turned out to
