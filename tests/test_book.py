@@ -35,7 +35,7 @@ def test_prune_drops_rare_positions_and_noise_moves():
 
 def test_book_move_picks_from_the_entry_and_is_none_off_book(monkeypatch):
     """A booked key yields one of its moves; an unknown key returns None."""
-    monkeypatch.setattr(book_mod, '_book', {42: [('e2e4', 3), ('d2d4', 1)]})
+    monkeypatch.setattr(book_mod, '_load', lambda: {42: [('e2e4', 3), ('d2d4', 1)]})
     rng = random.Random(0)
     picks = {book_move(42, rng) for _ in range(20)}
     assert picks and picks <= {'e2e4', 'd2d4'}

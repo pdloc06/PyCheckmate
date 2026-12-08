@@ -15,9 +15,8 @@ import sys
 
 from engine.board import GameState, Move
 from engine.book import book_move
-from engine.movegen import generate_legal
 from engine.eval import CHECKMATE_SCORE, MATE_THRESHOLD
-from engine.movegen import MoveTuple
+from engine.movegen import MoveTuple, generate_legal
 from engine.search import find_best_move
 from engine.tt import TTable
 
@@ -405,7 +404,9 @@ def handle_go(gs: GameState, tokens: list[str]) -> str:
 
 def main() -> None:
     """Read commands from stdin and answer on stdout until `quit`."""
-    gs = GameState()
+    # None after a rejected `position`: searching the previous position
+    # instead could answer with a move that is illegal in the real one.
+    gs: GameState | None = GameState()
 
     for line in sys.stdin:
         parts = line.strip().split()
@@ -433,10 +434,11 @@ def main() -> None:
             try:
                 gs = build_position(args)
             except ValueError as exc:
+                gs = None
                 print(f'info string {exc}')
 
         elif command == 'go':
-            best_uci = handle_go(gs, args)
+            best_uci = handle_go(gs, args) if gs is not None else '0000'
             print(f'bestmove {best_uci}')
 
         elif command == 'quit':

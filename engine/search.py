@@ -6,9 +6,9 @@ Entry points are `find_best_move()` (returns a move) and `search_position()`
 (returns a move and its score, which the analysis screen needs). Both work in
 the 5-tuple move format; conversion to `Move` happens in the caller.
 
-What a node meets, in order: transposition probe, null-move pruning, reverse
-futility and futility pruning, late move reductions, check extension, then
-quiescence at the leaves. Ordering is MVV-LVA plus killers and history, with
+What a node meets, in order: transposition probe, quiescence at depth 0,
+check extension, reverse futility, null-move pruning, futility pruning, then
+late move reductions in the move loop. Ordering is MVV-LVA plus killers and history, with
 static exchange evaluation deciding whether a capture is worth searching.
 
 Two draw rules live here rather than in the evaluation, because both depend on
@@ -29,7 +29,7 @@ from collections.abc import Callable
 
 from engine.board import (
     AI_PROMO_TYPE, BISHOP, BN, BP, EMPTY, GameState, KING, PIECE_TYPE,
-    QUEEN, ROOK, WB, WN, WP, WQ, WR,
+    ORTHOGONAL_DIRECTIONS, QUEEN, ROOK, WB, WN, WP, WQ, WR, _KNIGHT_ATTACKS,
 )
 from engine.eval import (
     CHECKMATE_SCORE, DRAW_SCORE, MATE_THRESHOLD, PIECE_VALUES,
@@ -41,7 +41,7 @@ from engine.tt import TT_EXACT, TT_LOWER, TT_UPPER, TTable
 # --- The 50-move rule, as the search sees it ----------------------------
 # 100 half-moves without a pawn move or capture is a draw. A hard cut at 100
 # comes far too late for the search to steer: at depth 6 it first notices the
-# rule at clock 94. So the static evaluation is also *faded toward a draw* as
+# rule at clock 94. So the static evaluation is also faded toward a draw as
 # the clock climbs, which makes a progress move visibly better than another
 # shuffle many moves earlier. The fade starts late on purpose — a 30-move
 # maneuvering phase is ordinary middlegame play, not a failure to progress.
@@ -134,11 +134,6 @@ ASPIRATION_MAX = 1000
 # never "wins" by recapturing into a defended square, which would be illegal.
 _SEE_KING_VALUE = 10_000
 _SEE_DIAGONALS = ((-1, -1), (-1, 1), (1, -1), (1, 1))
-_SEE_ORTHOGONALS = ((-1, 0), (1, 0), (0, -1), (0, 1))
-_SEE_KNIGHT_HOPS = (
-    (-2, -1), (-2, 1), (-1, -2), (-1, 2),
-    (1, -2), (1, 2), (2, -1), (2, 1),
-)
 
 # Precomputed rays, as in `_MOBILITY_RAYS`: the attacker scan walks these for
 # every exchange it evaluates. `_least_valuable_attacker` never needs the
@@ -148,7 +143,7 @@ _SEE_DIAGONAL_RAYS: tuple[tuple[tuple[tuple[tuple[int, int], ...], ...], ...], .
     for row in range(8)
 )
 _SEE_ORTHOGONAL_RAYS: tuple[tuple[tuple[tuple[tuple[int, int], ...], ...], ...], ...] = tuple(
-    tuple(_rays_from(row, col, _SEE_ORTHOGONALS) for col in range(8))
+    tuple(_rays_from(row, col, ORTHOGONAL_DIRECTIONS) for col in range(8))
     for row in range(8)
 )
 
@@ -324,7 +319,7 @@ def search_position(
     # Seed repetition from the real game history, so the engine can aim for
     # or avoid a threefold it is actually close to
     rep_counts: dict[int, int] = defaultdict(int)
-    for key in getattr(gs, 'zobrist_history', [gs.zobrist_key]):
+    for key in gs.zobrist_history:
         rep_counts[key] += 1
 
     global _search_generation
@@ -669,7 +664,8 @@ def _negamax(
         # Prefer faster mates: one further from the root scores less
         return -(CHECKMATE_SCORE - ply) if in_check else DRAW_SCORE
 
-    # Never stop at depth 0 while in check
+    # Search one ply deeper while in check. A check given on the last ply
+    # still reaches quiescence above, which may stand pat.
     if in_check:
         depth += 1
 
@@ -1063,9 +1059,8 @@ def _least_valuable_attacker(
 
     # A knight is cheaper than any slider, so take the first one found
     knight = WN if side_white else BN
-    for dr, dc in _SEE_KNIGHT_HOPS:
-        r, c = tr + dr, tc + dc
-        if 0 <= r < 8 and 0 <= c < 8 and (r, c) not in removed and board[r][c] == knight:
+    for r, c in _KNIGHT_ATTACKS[tr][tc]:
+        if (r, c) not in removed and board[r][c] == knight:
             return PIECE_VALUES[WN], (r, c)
 
     # For sliders and the king, only the first live piece on a ray attacks

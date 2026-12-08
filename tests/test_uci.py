@@ -165,3 +165,12 @@ def test_handle_go_reports_null_move_when_mated():
     """After Fool's Mate White has no legal moves, so `go` answers 0000."""
     gs = GameState.from_fen('rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3')
     assert uci.handle_go(gs, ['depth', '1']) == '0000'
+
+
+def test_rejected_position_never_searches_the_previous_one(monkeypatch, capsys):
+    """After an illegal move list, `go` answers the null move, not a stale search."""
+    import io
+    script = 'position startpos moves e2e4\nposition startpos moves e2e5\ngo depth 1\nquit\n'
+    monkeypatch.setattr('sys.stdin', io.StringIO(script))
+    uci.main()
+    assert 'bestmove 0000' in capsys.readouterr().out

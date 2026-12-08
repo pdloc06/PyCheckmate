@@ -17,7 +17,7 @@ Imports from `engine.board` and nothing else in the engine.
 from engine.board import (
     ALL_DIRECTIONS, BISHOP, BP, DIAGONAL_DIRECTIONS, EMPTY,
     GameState, KING, KNIGHT, KNIGHT_DELTAS, ORTHOGONAL_DIRECTIONS,
-    PAWN, PIECE_TYPE, QUEEN, ROOK, WP,
+    PAWN, PIECE_TYPE, QUEEN, ROOK, WP, _KNIGHT_ATTACKS,
 )
 
 # zobrist_key -> static score. The search revisits positions constantly
@@ -28,7 +28,7 @@ _EVAL_CACHE: dict[int, int] = {}
 _EVAL_CACHE_MAX = 1_000_000
 
 # --- Evaluation constants ---
-# Indexed by piece code (1-12); colours share a value. Empty and the kings are
+# Indexed by piece code (1-12); colors share a value. Empty and the kings are
 # 0 so material scans can add unconditionally.
 PIECE_VALUES: tuple[int, ...] = (
     0, 100, 320, 330, 500, 900, 0,   # empty, wP wN wB wR wQ wK
@@ -40,7 +40,7 @@ MATE_THRESHOLD = 90_000  # Scores beyond this are "mate in N" scores
 DRAW_SCORE = 0
 
 # --- Positional evaluation terms ---
-# Two bishops cover both square colours, which is worth more than the sum.
+# Two bishops cover both square colors, which is worth more than the sum.
 BISHOP_PAIR_BONUS = 46
 
 # --- Piece quality -----------------------------------------------------
@@ -48,7 +48,7 @@ BISHOP_PAIR_BONUS = 46
 # mobility and the pair bonus.
 #
 # A bishop is "bad" in proportion to how many of its own pawns sit on its
-# square colour: they block its diagonals and it can never defend them.
+# square color: they block its diagonals and it can never defend them.
 # Charged per pawn, so a bishop behind a fixed chain is heavily discounted.
 BAD_BISHOP_PENALTY = 6
 
@@ -73,8 +73,8 @@ ROOK_ON_SEVENTH_BONUS = 8
 # Mobility: a small bonus per square a piece can move to or capture on. The
 # cure for losing by grind — cramped positions score worse, so the search
 # prefers moves that give its own pieces room and deny the opponent's.
-# Knights gain most per square (eight is their whole world); pawns and kings
-# score nothing, since neither kind of freedom is an asset here.
+# Sliders earn 4 per square, knights 1; pawns and kings score nothing, since
+# neither kind of freedom is an asset here.
 MOBILITY_BONUS = (0, 0, 1, 4, 4, 4, 0)
 MOBILITY_DIRECTIONS: dict[int, tuple[tuple[int, int], ...]] = {
     BISHOP: DIAGONAL_DIRECTIONS,
@@ -114,14 +114,6 @@ _MOBILITY_RAYS: dict[int, tuple[tuple[tuple[tuple[tuple[int, int], ...], ...], .
     )
     for piece_type, directions in MOBILITY_DIRECTIONS.items()
 }
-_KNIGHT_TARGETS: tuple[tuple[tuple[tuple[int, int], ...], ...], ...] = tuple(
-    tuple(
-        tuple((row + dr, col + dc) for dr, dc in KNIGHT_DELTAS
-              if 0 <= row + dr < 8 and 0 <= col + dc < 8)
-        for col in range(8)
-    )
-    for row in range(8)
-)
 
 # Doubled pawns blockade each other and cannot make passers; isolated pawns
 # can never be defended by a pawn, so they tie a piece down.
@@ -144,11 +136,11 @@ KING_SHIELD_BONUS = 20
 KING_ATTACKER_WEIGHT = 7
 
 # --- Mop-up: converting a won pawnless endgame ---------------------------
-# Material plus PST is *flat* in K+Q vs K — every safe queen move scores the
+# Material plus PST is flat in K+Q vs K — every safe queen move scores the
 # same — so the search has no reason to shrink the enemy king's box, shuffles
 # among equal moves, and drifts into the 50-move rule.
 #
-# The classical cure is two terms that make *progress* measurable rather than
+# The classical cure is two terms that make progress measurable rather than
 # the position good: drive the losing king to the edge (it is mated at the
 # rim) and walk the winning king toward it (basic mates need the king).
 #
@@ -175,8 +167,8 @@ _CENTER_MANHATTAN: tuple[tuple[int, ...], ...] = tuple(
 
 # --- K+B+N vs K, the one mate that needs its own map ---------------------
 # Every other basic mate works against any corner, so the symmetric table
-# above suffices. Not this one: the bishop controls one square colour, so the
-# mate exists only in the two corners of that colour. The wrong corner is not
+# above suffices. Not this one: the bishop controls one square color, so the
+# mate exists only in the two corners of that color. The wrong corner is not
 # a slower win but no win at all — the king walks out.
 #
 # The gradient is Stockfish's `PushToCorners`, copied rather than invented. A
@@ -217,7 +209,7 @@ KBNK_MATERIAL = 650
 
 def _build_kbnk_pull(weight: int) -> tuple[tuple[tuple[int, ...], ...], ...]:
     """
-    Precompute the corner pull for both bishop colours, in tenths of a pawn,
+    Precompute the corner pull for both bishop colors, in tenths of a pawn,
     so the hot path is a lookup. A function only so tuning can rebuild it.
 
     Parameters
@@ -228,8 +220,8 @@ def _build_kbnk_pull(weight: int) -> tuple[tuple[tuple[int, ...], ...], ...]:
     Returns
     -------
     tuple
-        Indexed `[bishop_square_colour][row][col]`, colour being
-        `(row + col) & 1` — 1 is the dark colour the raw table peaks on.
+        Indexed `[bishop_square_color][row][col]`, color being
+        `(row + col) & 1` — 1 is the dark color the raw table peaks on.
     """
     return tuple(
         tuple(
@@ -405,7 +397,7 @@ def evaluate(gs: GameState) -> int:
     white_pawns: list[tuple[int, int]] = []
     black_pawns: list[tuple[int, int]] = []
     # Per-file pawn extremes, for the passed-pawn test. Indexed col + 1 with
-    # sentinel edge columns, so neighbour-file lookups need no bounds checks.
+    # sentinel edge columns, so neighbor-file lookups need no bounds checks.
     # A white pawn is passed when no black pawn sits ahead of it (lower row)
     # on its own or an adjacent file.
     white_max_row = [-1] * 10
@@ -419,9 +411,9 @@ def evaluate(gs: GameState) -> int:
     # so they are scored after these loops rather than inside them.
     white_knights: list[tuple[int, int]] = []
     black_knights: list[tuple[int, int]] = []
-    white_bishop_squares: list[int] = []   # square colour, (row + col) & 1
+    white_bishop_squares: list[int] = []   # square color, (row + col) & 1
     black_bishop_squares: list[int] = []
-    # Own pawns per square colour, indexed by (row + col) & 1
+    # Own pawns per square color, indexed by (row + col) & 1
     white_pawns_on: list[int] = [0, 0]
     black_pawns_on: list[int] = [0, 0]
 
@@ -481,15 +473,14 @@ def evaluate(gs: GameState) -> int:
     if black_bishops >= 2:
         score -= BISHOP_PAIR_BONUS
 
-    # Bad bishop: own pawns on its square colour are pawns it cannot defend
+    # Bad bishop: own pawns on its square color are pawns it cannot defend
     # and diagonals it cannot use
-    for square_colour in white_bishop_squares:
-        score -= BAD_BISHOP_PENALTY * white_pawns_on[square_colour]
-    for square_colour in black_bishop_squares:
-        score += BAD_BISHOP_PENALTY * black_pawns_on[square_colour]
+    for square_color in white_bishop_squares:
+        score -= BAD_BISHOP_PENALTY * white_pawns_on[square_color]
+    for square_color in black_bishop_squares:
+        score += BAD_BISHOP_PENALTY * black_pawns_on[square_color]
 
     # Knight outposts: advanced, pawn-defended, and unreachable by enemy pawns.
-    #
     # A white knight is challenged by a black pawn arriving at (row-1, col+-1).
     # Black pawns only move to higher rows, so such a pawn must already sit at
     # or above that square — which `black_min_row` records per file. Mirrored
@@ -497,8 +488,9 @@ def evaluate(gs: GameState) -> int:
     for row, col in white_knights:
         if row not in OUTPOST_ROWS_WHITE:
             continue
-        defended = ((row + 1 < 8 and col > 0 and board[row + 1][col - 1] == WP)
-                    or (row + 1 < 8 and col < 7 and board[row + 1][col + 1] == WP))
+        # Outpost rows keep row +/- 1 on the board
+        defended = ((col > 0 and board[row + 1][col - 1] == WP)
+                    or (col < 7 and board[row + 1][col + 1] == WP))
         if not defended:
             continue
         # Sentinel-padded, so col-1 and col+1 need no bounds checks
@@ -508,8 +500,8 @@ def evaluate(gs: GameState) -> int:
     for row, col in black_knights:
         if row not in OUTPOST_ROWS_BLACK:
             continue
-        defended = ((row - 1 >= 0 and col > 0 and board[row - 1][col - 1] == BP)
-                    or (row - 1 >= 0 and col < 7 and board[row - 1][col + 1] == BP))
+        defended = ((col > 0 and board[row - 1][col - 1] == BP)
+                    or (col < 7 and board[row - 1][col + 1] == BP))
         if not defended:
             continue
         if white_max_row[col] < row + 1 and white_max_row[col + 2] < row + 1:
@@ -642,11 +634,11 @@ def _mobility(
     piece_type : int
         KNIGHT, BISHOP, ROOK or QUEEN — pawns and kings score no mobility.
     white : bool
-        The piece's colour, which decides what counts as capturable.
+        The piece's color, which decides what counts as capturable.
     """
     count = 0
     if piece_type == KNIGHT:
-        for r, c in _KNIGHT_TARGETS[row][col]:
+        for r, c in _KNIGHT_ATTACKS[row][col]:
             piece = board[r][c]
             # `0 < piece < 7` is the "is white" test
             if piece == EMPTY or (0 < piece < 7) != white:
