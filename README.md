@@ -13,7 +13,7 @@ records every mistake along the way.
 ![Python](https://img.shields.io/badge/python-3.14-3776ab?style=flat-square)
 ![Engine dependencies](https://img.shields.io/badge/engine%20dependencies-0-1baf7a?style=flat-square)
 ![Runtime](https://img.shields.io/badge/runs%20on-CPython%20or%20PyPy-4a3aa7?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-162%20passing-1baf7a?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-165%20passing-1baf7a?style=flat-square)
 ![mypy](https://img.shields.io/badge/mypy-checked-2a78d6?style=flat-square)
 ![ruff](https://img.shields.io/badge/ruff-clean-d7ff64?style=flat-square)
 

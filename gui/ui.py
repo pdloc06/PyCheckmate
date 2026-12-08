@@ -618,19 +618,19 @@ def get_move_log_click_index(
     int or None
         None when the click was outside the notation list.
     """
-    reserved_bottom = _log_reserved_bottom(show_review)
     y_offset = location[1] - LOG_TOP_PADDING
-    if not (0 < y_offset < config.MOVE_LOG_PANEL_HEIGHT - reserved_bottom + 20):
-        return None
-
     item_height = font.get_height() + LOG_LINE_SPACING
-    max_lines = (config.MOVE_LOG_PANEL_HEIGHT - reserved_bottom) // item_height
-    start_line = max(0, ((total_moves + 1) // 2) - max_lines)
+    max_lines = (config.MOVE_LOG_PANEL_HEIGHT - _log_reserved_bottom(show_review)) // item_height
+    line = y_offset // item_height
+    if y_offset < 0 or line >= max_lines:
+        return None  # above the list, or on the result line below it
 
     # Includes the scroll offset; the right column selects Black's half-move
-    return (start_line + y_offset // item_height) * 2 + (
+    start_line = max(0, ((total_moves + 1) // 2) - max_lines)
+    index = (start_line + line) * 2 + (
         0 if location[0] < log_columns(config.BOARD_WIDTH)[2] - 8 else 1
     )
+    return index if index < total_moves else None
 
 
 def get_promotion_menu_rects(
