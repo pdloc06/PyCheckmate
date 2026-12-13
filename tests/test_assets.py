@@ -114,6 +114,20 @@ def test_every_eval_icon_renders():
             )
 
 
+def test_every_button_icon_renders():
+    """Every button icon loads and keeps its tint color."""
+    from gui import ui
+
+    color = pg.Color('#629924')
+    for name in ui.ICON_NAMES:
+        surface = ui._icon_surface(name, 16, (color.r, color.g, color.b, color.a))
+        assert has_opaque_pixels(surface), f"{name}.svg rasterized to a blank surface"
+        # Anti-aliased strokes may have no fully opaque pixel; take the densest
+        densest = max((surface.get_at((x, y)) for x in range(16) for y in range(16)),
+                      key=lambda pixel: pixel.a)
+        assert densest[:3] == (color.r, color.g, color.b), (name, densest)
+
+
 # --- Two-click move entry ---
 # Shared by the live game and the review screen (main.run_game / main.run_review),
 # which both keep their own selection state. Pure functions precisely so this

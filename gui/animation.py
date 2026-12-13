@@ -1,4 +1,6 @@
 """Sliding piece animations: a piece glides from its start square to its end."""
+import math
+
 import pygame as pg
 import config
 from engine.board import EMPTY, INT_TO_CODE, Move
@@ -45,30 +47,37 @@ def animate_move(
     start_x, start_y = graphics.board_to_screen(anim_start_row, anim_start_col, board_flipped)
     end_x, end_y = graphics.board_to_screen(anim_end_row, anim_end_col, board_flipped)
 
-    row_distance = abs(anim_end_row - anim_start_row)
-    col_distance = abs(anim_end_col - anim_start_col)
-
-    frames_per_square = 5
-    frame_count = (row_distance + col_distance) * frames_per_square
-
-    if frame_count == 0:
+    distance = math.hypot(anim_end_row - anim_start_row, anim_end_col - anim_start_col)
+    if distance == 0:
         return  # nothing to animate
+    # 0.12 s for one square up to 0.25 s for the long diagonal: long moves
+    # stay brisk instead of growing linearly with distance
+    frame_count = round(config.ANIMATION_FPS * min(0.25, 0.1 + 0.02 * distance))
 
     # The vacated square never moves, so compute it once
     erase_x, erase_y = graphics.board_to_screen(erase_row, erase_col, board_flipped)
     erase_square = pg.Rect(erase_x, erase_y, config.SQ_SIZE, config.SQ_SIZE)
     erase_color = config.board_colors[(erase_row + erase_col) % 2]
+    # The move's squares stay tinted throughout, so the last-move highlight
+    # does not blink off for the length of the slide
+    tint = pg.Surface((config.SQ_SIZE, config.SQ_SIZE), pg.SRCALPHA)
+    tint.fill(config.LAST_MOVE_TINT)
+    tinted = (start_x, start_y), (end_x, end_y)
 
     for frame in range(frame_count + 1):
-        x = start_x + (end_x - start_x) * frame / frame_count
-        y = start_y + (end_y - start_y) * frame / frame_count
+        progress = 1 - (1 - frame / frame_count) ** 3  # ease-out cubic
+        x = start_x + (end_x - start_x) * progress
+        y = start_y + (end_y - start_y) * progress
 
         # Redraw the board beneath
         graphics.draw_board(screen, coord_font, board_flipped)
+        for corner in tinted:
+            screen.blit(tint, corner)
         graphics.draw_pieces(screen, board, board_flipped)
 
         # Clear the square being left
         pg.draw.rect(screen, erase_color, erase_square)
+        screen.blit(tint, erase_square)
 
         # Keep the captured piece visible until it is overwritten.
         # config.IMAGES is keyed by the two-char code, hence the conversion.
