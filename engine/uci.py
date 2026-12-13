@@ -432,7 +432,8 @@ def main() -> None:
         elif command == 'position':
             try:
                 gs = build_position(args)
-            except ValueError as exc:
+            # A malformed FEN fails as KeyError/IndexError inside from_fen
+            except (ValueError, KeyError, IndexError) as exc:
                 gs = None
                 print(f'info string {exc}')
 
