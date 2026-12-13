@@ -104,7 +104,7 @@ Effort: several days, mostly waiting.
 | 9 | **Collapse the two move pipelines** (`Move` + `make_move` vs tuples + `make_ai_move`). The 50-move bug hid in this seam. | perft + random walk + identical bench nodes |
 | 10 | **En-passant file in the Zobrist key only when a capture is possible.** Finds more transpositions and repetitions. Changes play, and `books/book.json` must be rebuilt. | SPRT |
 | 11 | **Undo should cancel the GUI's AI worker.** The stale thread keeps searching (or holds the subprocess lock) for up to the move time. | manual |
-| 12 | **Share one replay loop and one `win_percent`** between `sf_review` and `sf_watch` (and `analysis`). ~40 lines. Also read the PGN `[FEN]` header there. | tests |
+| 12 | **Read the PGN `[FEN]` header in `sf_review.grade_game`.** A game from a set position is graded from the start position today. (The shared grader and `win_percent` landed in the December audit.) | tests |
 | 13 | **`analysis.is_sacrifice` on the search's SEE** instead of its own attacker scan (~55 lines). Gains x-ray handling; some review badges will change. | tests + eyeball a few reviews |
 
 ---

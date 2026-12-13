@@ -33,9 +33,9 @@ from engine import pgn
 from engine.board import GameState
 from engine.uci_client import EngineClientError, UciEngineClient
 
-# Where lichess-bot drops its PGNs (config.yml: pgn_directory)
-DEFAULT_RECORDS = os.path.expanduser(
-    '~/PycharmProjects/lichess-bot/game_records')
+# Where the bot's PGNs live. deploy/setup.sh links the clone's game_records/
+# (config.yml: pgn_directory) here, beside the other bot data.
+DEFAULT_RECORDS = os.path.expanduser('~/.local/share/pycheckmate/game_records')
 OUR_NAME = 'PyCheckmate'
 
 # Fixed depth, not movetime: reproducible across runs and machines. 16 is deep

@@ -1,7 +1,7 @@
 # PyCheckmate build log
 
 How the engine was built, what broke, what was measured, and what got thrown
-away. July to August 2026. The [README](../README.md) is the tour; this file is
+away. July to August 2026, plus a code audit in December. The [README](../README.md) is the tour; this file is
 the story behind it.
 
 **Where it ended:** about **2300** on Stockfish's `UCI_Elo` ruler and **2187**
@@ -58,6 +58,17 @@ until 2026-07-20.
 
 **Lesson:** a test with one exact answer beats any number of "looks right" tests.
 
+### A legal move perft never reached (December audit)
+
+| | |
+| --- | --- |
+| **Symptom** | None. Every test, perft included, passed. |
+| **Found by** | Reading the pin code during an audit. |
+| **Cause** | A pinned pawn could capture only *away* from its king along the pin ray. In `8/2K5/8/3pP3/5b2/8/8/k7 w - d6`, `exd6` e.p. moves toward the king but stays on the c7–f4 diagonal, so it is legal and was missing. Had an opponent played it, the bot would have rejected the move and lost the game. |
+| **Fix** | Accept both directions along the ray, plus a FEN test. Bench nodes unchanged (110,203). |
+
+**Lesson:** perft only proves the positions it visits.
+
 ### The 50-move rule the search could not see
 
 The AI path (`make_ai_move`) did not maintain `halfmove_clock`. In a won
@@ -71,8 +82,8 @@ also added the mop-up term for pawnless wins. Together they were worth about
 
 ## 3. Measurement
 
-The pattern behind every entry here: **the instrument quietly measured
-something other than the question.**
+In every entry here, **the instrument measured something other than the
+question.**
 
 ```mermaid
 flowchart TD
@@ -294,8 +305,8 @@ make/unmake work.
 | King safety (attackers on the king ring) | SPRT, 338 clean games | +30 |
 | Opening book | One rated game; strength effect unmeasured | ? |
 
-The endgame bundle was shipped as one bundle on purpose, to save four 3.5-hour
-SPRTs. The price, accepted knowingly: a bad result could not name a culprit.
+The endgame fixes shipped as one bundle on purpose, to save four 3.5-hour
+SPRTs. The known cost: a bad result could not be traced to one change.
 
 ### Texel tuning: the data, not the method
 
@@ -305,7 +316,7 @@ SPRTs. The price, accepted knowingly: a bad result could not name a culprit.
 | 2 | 725k public positions (`quiet-labeled.epd`) | −2.5% to −3.2% | Stable. Piece values unchanged; passed pawns matter in endgames, much less with heavy pieces on. |
 | 3 | Same, sampler bug fixed (last 17.6% was unreachable) | −2.6% to −3.0% | Same answer. Merged after the match. |
 
-The tool had read only the bot's games, which quietly turned "need more data"
+The tool had read only the bot's games, which turned "need more data"
 into "play more games", and the plan scheduled 8 days for it. A public dataset
 had existed for years. **Lesson:** when a tool seems to need data you lack,
 check what its loader can already read.
@@ -376,6 +387,17 @@ now sweeps every process, and config edits are batched into one restart.
 **Engine commits while the bot runs lie.** `sf_watch` stamps records with the
 revision read at startup, but each game starts the engine from the working tree.
 So: `bot down`, commit, `bot up`.
+
+**The GUI could block `bot down` (December audit).** `bot down` and `sf_watch`
+waited while any `engine.uci` process ran, and the GUI keeps its own for the
+whole session. With the GUI open, both would have waited forever. The bot's
+engine now runs as `engine.uci lichess-bot`, and only that counts. The same
+audit stopped untracked files from marking records `-dirty`.
+
+**Game records moved out of the clone.** The 313 PGNs sat in lichess-bot's
+`game_records/`, where a re-clone or `git clean` would delete them.
+`deploy/setup.sh` now moves them to `~/.local/share/pycheckmate/game_records/`
+(modification times kept, since version cuts read them) and leaves a symlink.
 
 ---
 

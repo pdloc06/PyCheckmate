@@ -26,6 +26,7 @@ true, that is your broken thing:
 | `<clone>/.token` | present, `chmod 600` | the likeliest thing to have decayed, since a revoked or deleted token fails at startup |
 | clone virtualenv | Python 3.12 | `setup.sh` rebuilds it if missing |
 | `engines/engine.sh` | `cd`s into this repo and runs `engine.uci` under PyPy | nothing is pinned, so the bot plays whatever is in your working tree and `git pull` is the entire upgrade |
+| `<clone>/game_records` | symlink to `~/.local/share/pycheckmate/game_records` | the PGNs survive a re-clone; `setup.sh` moves an old real folder over |
 | PyPy 3.11 | installed via uv | `uv python install pypy3.11` if not |
 
 Two startup failures have actually happened here. One is an expired or missing
@@ -36,13 +37,11 @@ check cannot see them, so run `ps aux | grep "lichess-bot/.venv"` and sweep them
 before retrying. The full manual is
 [`docs/LICHESS_BOT.md`](../docs/LICHESS_BOT.md).
 
-One change is committed but unplayed. `polyglot.enabled` went to `false` on
-2026-08-05, so the next time the bot runs, `books/book.json` picks the opening
-for the first time ever. The book is verified end to end under
-`python -m engine.uci`, and `book.py` confirms the move is legal in the exact
-position before returning it, so it cannot cause a forfeit. It has still never
-played a rated game. Watch the first one. If you want the safer path for a demo,
-set it back to `true` and re-run `setup.sh`.
+The engine's own opening book plays now. lichess-bot's polyglot book used to
+answer first and hide it, so `polyglot.enabled` is `false` (see the
+[build log](../docs/BUILD_LOG.md#the-book-that-never-played)). `handle_go`
+checks that a book move is legal before playing it, and the book opened rated
+game `uwuPNwac`.
 
 ## Setup
 
@@ -58,7 +57,8 @@ cd PyCheckmate && uv sync
 ```
 
 `setup.sh` clones lichess-bot, builds its virtualenv, applies the patch below,
-installs the config, and generates the launcher that points it at this engine.
+installs the config, links `game_records/` to `~/.local/share/pycheckmate/`, and
+generates the launcher that points it at this engine.
 It is idempotent, so re-running it is safe, and it reports anything it cannot
 supply itself. Set `LICHESS_BOT_DIR` to put the clone somewhere other than
 `~/PycharmProjects/lichess-bot`.
@@ -70,8 +70,8 @@ Two things it cannot do for you:
    with the `bot:play` scope, on a dedicated BOT account, and save it to
    `<clone>/.token` (one line, `chmod 600`). It is a credential: keep it out of
    git.
-2. **A polyglot book**, if you leave `polyglot.enabled: true` in the config.
-   Either drop a `.bin` into the clone's `engines/`, or set it to `false`.
+2. **A polyglot book**, only if you turn `polyglot.enabled` back on. Then drop
+   a `.bin` into the clone's `engines/`.
 
 Then link the control script and start:
 
@@ -93,37 +93,17 @@ bot up
 `bot up` / `bot down` / `bot status` / `bot log`, from the control script at the
 repo root. Two things happen automatically:
 
-- **Game records write themselves.** `bot up` also starts
+- **Game records write themselves.** lichess-bot saves each game's PGN to
+  `~/.local/share/pycheckmate/game_records/`. `bot up` also starts
   `engine/tools/sf_watch.py`, which grades each finished game with Stockfish in
   the idle gap before the next one begins and appends a record to
   `~/.local/share/pycheckmate/game_analysis.jsonl`. `bot down` waits for the
   current game *and* its analysis before stopping; `bot down now` skips both.
 - **The engine version stamps itself.** `sf_watch` reads the git revision at
   startup and labels every record with it, writing the cut to
-  `version_cuts.json`. Never average results across two labels. Override with
+  `version_cuts.json`. The label gets `-dirty` only for uncommitted edits under
+  `engine/` or `books/`. Never average results across two labels. Override with
   `BOT_ENGINE_VERSION=<rev> bot up` when a run spans a docs-only commit; the
   `bot` script explains exactly when that is correct.
 
 Full operations manual, including the traps: [`docs/LICHESS_BOT.md`](../docs/LICHESS_BOT.md).
-
-## Resolved: the polyglot book shadowed the engine's own
-
-`config.yml` used to set `polyglot.enabled: true` with `engines/komodo.bin` and
-`max_depth: 20`. lichess-bot consults that book before it asks the engine, in
-`lib/engine_wrapper.py` where `get_book_move` sits at the top of `search`, so for
-the first 39 plies of every game the polyglot book chose the move and
-`books/book.json` was never reached. The 13,230-position book this project built
-for itself got shipped and then measured nothing, across every rated game played
-up to 2026-08-05.
-
-It went to `false` on 2026-08-05 while closing the project out. Re-run `setup.sh`
-to push that to the clone. Whoever next brings the bot up gets the first games in
-which our own book chooses a move, so take a fresh version cut when you do,
-because it changes what the bot plays.
-
-The shape of the mistake is worth keeping. A shadowed book and a useless book
-produce identical evidence, so no amount of game-record analysis could have
-surfaced this. What would have caught it is a question asked before collecting
-anything: by what path does this code actually get executed in the thing I am
-about to measure? The book was verified under `python -m engine.uci`, which is
-precisely the path lichess-bot skips.
