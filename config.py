@@ -53,7 +53,7 @@ GAME_MODES: dict[str, tuple[int | None, int]] = {
     'No Clock': (None, 0),
 }
 
-# Host the search in a PyPy UCI subprocess, whose JIT is ~2x faster (see
+# Host the search in a PyPy UCI subprocess, whose JIT is ~1.3x faster (see
 # uci_client.py). Needs PyPy on PATH or via uv; falls back silently to the
 # in-process search when unavailable.
 AI_USE_UCI_ENGINE = True

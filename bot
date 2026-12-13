@@ -31,8 +31,9 @@ ENGINE_DIR="${PYCHECKMATE_DIR:-$HOME/PycharmProjects/PyCheckmate}"
 # is never killed and forfeited. PyCheckmate runs as `python -m engine.uci`;
 # CPyCheckmate is a native binary, so its `cbot` wrapper overrides this with the
 # deployed path. Leave it matching only the long-running engine -- too broad a
-# pattern makes `bot down` wait forever on something that is not a game.
-ENGINE_PROC="${BOT_ENGINE_PROC:-engine.uci}"
+# pattern makes `bot down` wait forever on something that is not a game, such
+# as the GUI's own engine.uci. deploy/setup.sh adds `lichess-bot` to the bot's command line.
+ENGINE_PROC="${BOT_ENGINE_PROC:-engine.uci lichess-bot}"
 WATCHPID="$BOT_DIR/sf_watch.pid"
 WATCHLOG="$HOME/.local/share/pycheckmate/sf_watch.log"
 MATCH="$BOT_DIR/.venv"   # every bot process (main + children) runs this venv's python

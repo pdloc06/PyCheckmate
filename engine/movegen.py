@@ -233,7 +233,10 @@ def _pawn_moves(
     for col_offset in (-1, 1):
         new_col = col + col_offset
         if 0 <= new_col < 8:
-            if not piece_pinned or pin_direction == (move_amount, col_offset):
+            # Both directions along the pin ray keep the pawn on it. Toward
+            # the king only en passant can land, since that square is empty.
+            if not piece_pinned or pin_direction in (
+                    (move_amount, col_offset), (-move_amount, -col_offset)):
                 end_piece = gs.board[row + move_amount][new_col]
                 enemy_lo, enemy_hi = (BP, BK) if gs.white_to_move else (WP, WK)
                 if enemy_lo <= end_piece <= enemy_hi:
