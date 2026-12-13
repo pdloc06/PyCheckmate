@@ -91,6 +91,7 @@ THEME: dict[str, pg.Color] = {
     'panel_select': pg.Color('#4c4a48'),
     'button': pg.Color('#3c3a38'),
     'button_hover': pg.Color('#4c4a48'),
+    'button_press': pg.Color('#302e2c'),
     'border': pg.Color('#5c5a58'),
     'text': pg.Color('white'),
     'text_dim': pg.Color('#c9c8c7'),
@@ -102,6 +103,7 @@ THEME: dict[str, pg.Color] = {
     'clock_active_bg': pg.Color('#e8e6e3'),  # Ticking clock, light so it reads as "live"
     'clock_low_bg': pg.Color('#c0392b'),     # Ticking clock under 20 seconds remaining
     'accent_hover': pg.Color('#77b52e'),
+    'accent_press': pg.Color('#4f7a1d'),
     'danger': pg.Color('#e06c5c'),
 }
 

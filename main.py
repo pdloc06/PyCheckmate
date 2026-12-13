@@ -93,14 +93,15 @@ def run_main_menu(
                     return 'human'
                 if analysis_btn.collidepoint(e.pos):
                     return 'analysis'
-                if ui.get_piece_set_button_rect().collidepoint(e.pos):
+                if len(piece_sets) > 1 and ui.get_piece_set_button_rect().collidepoint(e.pos):
                     # Next set, reloaded so the preview and the next game
                     # both pick it up
                     current = piece_sets.index(config.PIECE_SET) if config.PIECE_SET in piece_sets else 0
                     next_set = piece_sets[(current + 1) % len(piece_sets)]
                     graphics.load_pieces_images(next_set)
 
-        ui.draw_main_menu(screen, title_font, button_font, pg.mouse.get_pos())
+        ui.draw_main_menu(screen, title_font, button_font, pg.mouse.get_pos(),
+                          show_piece_sets=len(piece_sets) > 1)
         pg.display.flip()
         clock.tick(config.MAX_FPS)
 
@@ -130,6 +131,8 @@ def run_time_control_menu(
                 for rect, mode in ui.get_time_control_button_rects():
                     if rect.collidepoint(e.pos):
                         return mode
+            elif e.type == pg.KEYDOWN and e.key == pg.K_ESCAPE:
+                return ui.BACK_SENTINEL
 
         ui.draw_time_control_menu(screen, title_font, button_font, pg.mouse.get_pos())
         pg.display.flip()
@@ -270,43 +273,50 @@ def run_import_menu(
     """
     text = ''
     error: str | None = None
+    # Held keys repeat while typing only; elsewhere a held arrow would queue
+    # steps behind each animation
+    pg.key.set_repeat(400, 35)
+    try:
+        while True:
+            for e in pg.event.get():
+                if e.type == pg.QUIT:
+                    return 'quit'
 
-    while True:
-        for e in pg.event.get():
-            if e.type == pg.QUIT:
-                return 'quit'
+                if e.type == pg.MOUSEBUTTONDOWN:
+                    back_btn, paste_btn, clear_btn, analyze_btn = review.get_import_button_rects()
+                    if back_btn.collidepoint(e.pos):
+                        return 'back'
+                    if paste_btn.collidepoint(e.pos):
+                        text += review.get_clipboard_text()
+                        error = None
+                    elif clear_btn.collidepoint(e.pos):
+                        text, error = '', None
+                    elif analyze_btn.collidepoint(e.pos):
+                        try:
+                            return _parse_imported_game(text)
+                        except ValueError as exc:
+                            error = str(exc)
+                        except Exception:
+                            error = 'Could not read that as a FEN or PGN'
 
-            if e.type == pg.MOUSEBUTTONDOWN:
-                back_btn, paste_btn, clear_btn, analyze_btn = review.get_import_button_rects()
-                if back_btn.collidepoint(e.pos):
-                    return 'back'
-                if paste_btn.collidepoint(e.pos):
-                    text += review.get_clipboard_text()
-                    error = None
-                elif clear_btn.collidepoint(e.pos):
-                    text, error = '', None
-                elif analyze_btn.collidepoint(e.pos):
-                    try:
-                        return _parse_imported_game(text)
-                    except ValueError as exc:
-                        error = str(exc)
-                    except Exception:
-                        error = 'Could not read that as a FEN or PGN'
+                elif e.type == pg.KEYDOWN:
+                    if e.key == pg.K_ESCAPE:
+                        return 'back'
+                    if e.key == pg.K_v and (e.mod & (pg.KMOD_META | pg.KMOD_CTRL)):
+                        text += review.get_clipboard_text()
+                        error = None
+                    elif e.key == pg.K_BACKSPACE:
+                        text = text[:-1]
+                    elif e.key == pg.K_RETURN:
+                        text += '\n'
+                    elif e.unicode and e.unicode.isprintable():
+                        text += e.unicode
 
-            elif e.type == pg.KEYDOWN:
-                if e.key == pg.K_v and (e.mod & (pg.KMOD_META | pg.KMOD_CTRL)):
-                    text += review.get_clipboard_text()
-                    error = None
-                elif e.key == pg.K_BACKSPACE:
-                    text = text[:-1]
-                elif e.key == pg.K_RETURN:
-                    text += '\n'
-                elif e.unicode and e.unicode.isprintable():
-                    text += e.unicode
-
-        review.draw_import_menu(screen, title_font, font, text, error, pg.mouse.get_pos())
-        pg.display.flip()
-        clock.tick(config.MAX_FPS)
+            review.draw_import_menu(screen, title_font, font, text, error, pg.mouse.get_pos())
+            pg.display.flip()
+            clock.tick(config.MAX_FPS)
+    finally:
+        pg.key.set_repeat()
 
 
 def run_review(
@@ -648,7 +658,7 @@ def run_review(
         at_line_end = (var_cursor == len(var_moves) if var_worker is not None
                        else cursor == len(all_moves))
         if at_line_end and (gs.is_checkmate or gs.is_stalemate):
-            review.draw_end_badges(screen, gs, board_flipped)
+            ui.draw_end_badges(screen, gs, board_flipped)
 
         pg.display.flip()
 
@@ -944,6 +954,11 @@ def run_game(
                                 move_made = True
 
             elif e.type == pg.KEYDOWN:
+                if e.key == pg.K_ESCAPE and promoting_move is not None:
+                    promoting_move = None
+                    sq_selected = None
+                    player_clicks = []
+
                 if e.key == pg.K_z and (e.mod & (pg.KMOD_META | pg.KMOD_CTRL)):  # undo
                     promoting_move = None
                     if len(gs.move_log) != 0:
@@ -994,11 +1009,11 @@ def run_game(
         graphics.draw_game_state(screen, gs, valid_moves, sq_selected, board_flipped, coord_font)
         ui.draw_player_bars(screen, gs, bar_font, board_flipped, vs_ai, ai_thinking, clocks)
         ui.draw_move_log(screen, gs, move_log_font, forced_result,
-                         show_review=is_game_over())
+                         show_review=is_game_over(), can_redo=bool(undone_moves))
 
         # The promotion picker sits over the board
         if promoting_move is not None:
-            ui.draw_promotion_menu(screen, promoting_move, board_flipped, move_log_font)
+            ui.draw_promotion_menu(screen, promoting_move, board_flipped)
 
         # End-of-game overlays. These only draw — the end state itself is
         # `is_game_over()`, so no branch here can forget to record it.
@@ -1006,8 +1021,6 @@ def run_game(
             ui.winning_animation(screen, gs, not gs.white_to_move, board_flipped)
         elif gs.is_stalemate:
             ui.stalemate_animation(screen, gs, board_flipped)
-        elif flag_fallen is not None:
-            ui.time_forfeit_banner(screen, flag_fallen)
 
         pg.display.flip()
 
