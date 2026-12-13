@@ -68,7 +68,29 @@ fi
 say "Installing config.yml (this repo is its source of truth)"
 cp "$PYCHECKMATE_DIR/deploy/config.yml" "$LICHESS_BOT_DIR/config.yml"
 
-# 5. The launcher --------------------------------------------------------
+# 5. The game records ---------------------------------------------------
+# lichess-bot writes a PGN per game into the clone's game_records/. Inside a
+# third-party clone they die with a re-clone or `git clean`, so that folder is
+# a symlink into the data directory sf_watch already uses. A real folder left
+# by an older setup is moved over first; mv keeps each file's mtime, which
+# sf_watch's version cuts depend on.
+RECORDS_DIR="$HOME/.local/share/pycheckmate/game_records"
+RECORDS_LINK="$LICHESS_BOT_DIR/game_records"
+mkdir -p "$RECORDS_DIR"
+if [ -L "$RECORDS_LINK" ]; then
+    say "game_records already links to $(readlink "$RECORDS_LINK")"
+else
+    if [ -d "$RECORDS_LINK" ]; then
+        say "Moving $(find "$RECORDS_LINK" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ') game record(s) to $RECORDS_DIR"
+        # -n never overwrites; a name clash stays behind and rmdir stops the script
+        find "$RECORDS_LINK" -mindepth 1 -maxdepth 1 -exec mv -n {} "$RECORDS_DIR"/ \;
+        rmdir "$RECORDS_LINK"
+    fi
+    ln -s "$RECORDS_DIR" "$RECORDS_LINK"
+    say "Linked game_records -> $RECORDS_DIR"
+fi
+
+# 6. The launcher --------------------------------------------------------
 # lichess-bot wants an executable, not a Python module, so this shim cd's into
 # PyCheckmate and execs the UCI adapter under PyPy (~1.3x the search speed).
 # Generated rather than committed because it has to carry an absolute path.
@@ -83,7 +105,7 @@ cd "$PYCHECKMATE_DIR" && exec uv run --no-project -p pypy3.11 python -m engine.u
 EOF
 chmod +x "$LICHESS_BOT_DIR/engines/engine.sh"
 
-# 6. Things this script cannot supply ------------------------------------
+# 7. Things this script cannot supply ------------------------------------
 say "Checks"
 if [ ! -s "$LICHESS_BOT_DIR/.token" ]; then
     echo "   !! MISSING: $LICHESS_BOT_DIR/.token"

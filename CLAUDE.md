@@ -92,8 +92,8 @@ SPRT settings that matter:
 - `LOW_CLOCK_FRACTION` and `PANIC_CLOCK_FRACTION` must stay **fractions of the starting clock**; as seconds they test different code at scaled clocks.
 - Nothing else runs on the machine during a match; `caffeinate` long runs.
 
-Real games: rated only (`challenge_mode: rated`, opponents 1800-2500). `sf_watch` appends version-stamped records to `~/.local/share/pycheckmate/game_analysis.jsonl`. **Never average across `engine_version`.**
+Real games: rated only (`challenge_mode: rated`, opponents 1800-2500). All bot data lives in `~/.local/share/pycheckmate/`: game PGNs in `game_records/` (the clone's folder is a symlink to it, made by `deploy/setup.sh`), and `sf_watch`'s version-stamped records in `game_analysis.jsonl`. **Never average across `engine_version`.**
 
 ## Tests
 
-Fixtures in `tests/conftest.py`: `gs` (start position), `custom_gs(board, white_turn=...)` (calls `refresh_derived_state()`), `empty_kings_gs`. Perft (start position depths 1-4: 20 / 400 / 8,902 / 197,281, plus Kiwipete) and the random-walk tests in `tests/test_ai_interface.py` are the safety net for any change to move generation or make/unmake.
+Fixtures in `tests/conftest.py`: `gs` (start position), `custom_gs(board, white_turn=...)` (calls `refresh_derived_state()`), `empty_kings_gs`. Perft (start position depths 1-4: 20 / 400 / 8,902 / 197,281, plus Kiwipete) and the random-walk tests in `tests/test_ai_interface.py` are the safety net for any change to move generation or make/unmake. Perft never reaches rare positions (a pinned pawn capturing en passant toward its king), so a rules fix also gets a FEN test.
