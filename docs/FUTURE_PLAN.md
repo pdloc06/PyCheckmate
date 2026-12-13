@@ -43,7 +43,7 @@ be retried, with an SPRT, not with optimism.
 | # | Change | Why | Effort |
 | --- | --- | --- | --- |
 | 1 | **No stand-pat in check in quiescence** | `_negamax` sends depth 0 to quiescence *before* the check extension, so a check given on the last ply is scored as if the side to move could pass. Skip stand-pat when `gs.in_check`, or extend before the depth-0 return. | 1 hour + SPRT |
-| 2 | **Keep the last proven move when a fail-low pass is aborted** | During a root pass below the aspiration window every score is an upper bound, yet `best_move` still swaps. If the clock stops that pass, `search_position` can play an unproven move. | 1 hour + SPRT |
+| 2 | **Keep the last proven move when a fail-low pass is aborted** | During a root pass below the aspiration window every score is an upper bound, yet `best_move` still swaps. If the clock stops that pass, `search_position` can play an unproven move (reproduced by scripting `_negamax`). Fix: in `_aspiration_search`, after an abort return `(score, None)` when `score <= alpha`, so the last completed iteration's move stands. | 15 min + SPRT |
 | 3 | **Panic on a root fail-low, not after the iteration** | Panic time is granted only after a depth finishes. At this speed a depth takes seconds, and the fail-low is the first sign of trouble. ~10 lines. | half a day + SPRT |
 | 4 | **Null-move guard and adaptive R** | Require `static_eval >= beta` (eval is cached) and use R=3 from depth 6. Fewer wasted null searches. | half a day + SPRT |
 | 5 | **Mate scores in the TT** | Mate scores are excluded from the TT today. Store them with the usual ply adjustment. Helps mate finding and endgame conversion. | half a day + SPRT |

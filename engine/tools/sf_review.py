@@ -23,7 +23,6 @@ live engine for CPU and degrades the very games being collected.
 """
 import argparse
 import datetime
-import math
 import glob
 import os
 import re
@@ -61,12 +60,6 @@ MAX_CPL = 1_000
 INACCURACY = 50
 MISTAKE = 100
 BLUNDER = 300
-
-# Lichess's win% and accuracy curves, so the numbers line up with the site
-WIN_PERCENT_SLOPE = 0.00368208
-ACCURACY_SCALE = 103.1668
-ACCURACY_DECAY = 0.04354
-ACCURACY_OFFSET = 3.1669
 
 
 def find_stockfish() -> str:
@@ -118,49 +111,14 @@ def white_pov(score: int, is_mate: bool, white_to_move: bool) -> int:
     return min(max(signed, -EVAL_CLAMP), EVAL_CLAMP)
 
 
-def win_percent(centipawns: int) -> float:
+def grade_game(path: str, engine: UciEngineClient, depth: int
+               ) -> tuple[str, bool, list[str], list[bool], list[int]] | None:
     """
-    Centipawns -> expected score, 0-100, for the side they favour.
-
-    Centipawns are not linear in practical value: +100 to +200 changes a game
-    far more than +900 to +1000. Lichess maps them through a logistic curve
-    before grading, and matching it is what makes these numbers comparable.
-    """
-    return 50 + 50 * (2 / (1 + math.exp(-WIN_PERCENT_SLOPE * centipawns)) - 1)
-
-
-def move_accuracy(before: float, after: float) -> float:
-    """
-    Grade one move on Lichess's 0-100 accuracy scale.
-
-    Accuracy follows how much *winning chance* a move gave away, not how many
-    centipawns, so a blunder in an already-lost position costs little — which
-    is how players actually judge moves.
-
-    Parameters
-    ----------
-    before, after : float
-        Win percentage for the mover, before and after the move.
-
-    Notes
-    -----
-    Lichess also weights each move by the position's local volatility and
-    blends a harmonic mean into the game total. This is the per-move curve
-    only, so an average of it runs slightly high on sharp games — fine for
-    comparing games against each other, which is what it is for.
-    """
-    loss = max(0.0, before - after)
-    raw = ACCURACY_SCALE * math.exp(-ACCURACY_DECAY * loss) - ACCURACY_OFFSET
-    return min(100.0, max(0.0, raw))
-
-
-def analyse_game(path: str, engine: UciEngineClient, depth: int
-                 ) -> tuple[str, list[tuple[bool, int]]] | None:
-    """
-    Replay one PGN and measure the centipawn loss of every move.
+    Replay one of our PGNs and have Stockfish score every position.
 
     Each position is evaluated once and reused as the "after" of one move and
-    the "before" of the next, halving the Stockfish calls.
+    the "before" of the next, halving the Stockfish calls. `sf_watch` builds
+    its records on this too, so both tools grade a game identically.
 
     Parameters
     ----------
@@ -173,9 +131,11 @@ def analyse_game(path: str, engine: UciEngineClient, depth: int
 
     Returns
     -------
-    tuple of (str, list of (bool, int)), or None
-        `(our_colour, moves)`, each move being `(is_ours, centipawn_loss)`.
-        None when the file will not parse or the bot did not play in it.
+    tuple or None
+        `(pgn_text, ours_white, uci_moves, movers, evals)`: `movers[i]` is
+        True where White played move i, and `evals[i]` is the White-POV score
+        of the position *before* move i. None when the file will not parse or
+        the bot did not play in it.
     """
     with open(path, encoding='utf-8', errors='replace') as handle:
         text = handle.read()
@@ -183,7 +143,6 @@ def analyse_game(path: str, engine: UciEngineClient, depth: int
     black = (re.search(r'\[Black "([^"]*)"', text) or [None, ''])[1]
     if OUR_NAME not in (white, black):
         return None
-    our_colour = 'w' if white == OUR_NAME else 'b'
 
     try:
         _fen, sans = pgn.parse_pgn(text)
@@ -193,7 +152,7 @@ def analyse_game(path: str, engine: UciEngineClient, depth: int
     # Replay into UCI notation, which is what Stockfish speaks
     gs = GameState()
     uci_moves: list[str] = []
-    movers: list[bool] = []          # True where White moved
+    movers: list[bool] = []
     for san in sans:
         try:
             move = pgn.san_to_move(gs, san)
@@ -206,22 +165,25 @@ def analyse_game(path: str, engine: UciEngineClient, depth: int
     if len(uci_moves) < 2:
         return None
 
-    # evals[i] is the position *before* move i
     evals: list[int] = []
     for i in range(len(uci_moves) + 1):
         _best, score, is_mate = engine.analyse(uci_moves[:i], depth)
         # The side to move alternates from White at the start
         evals.append(white_pov(score, is_mate, i % 2 == 0))
+    return text, white == OUR_NAME, uci_moves, movers, evals
 
-    moves: list[tuple[bool, int]] = []
-    for i, by_white in enumerate(movers):
-        # A move is bad if it moves the White-POV score against its own side.
-        # Clamped at zero: beating Stockfish's expectation is not a negative
-        # loss, only a different plan.
-        swing = evals[i] - evals[i + 1] if by_white else evals[i + 1] - evals[i]
-        loss = min(max(swing, 0), MAX_CPL)
-        moves.append((by_white == (our_colour == 'w'), loss))
-    return our_colour, moves
+
+def centipawn_loss(evals: list[int], index: int, by_white: bool) -> int:
+    """
+    What move `index` cost its mover, in centipawns.
+
+    A move is bad if it moves the White-POV score against its own side.
+    Clamped at zero: beating Stockfish's expectation is not a negative loss,
+    only a different plan.
+    """
+    before, after = evals[index], evals[index + 1]
+    swing = before - after if by_white else after - before
+    return min(max(swing, 0), MAX_CPL)
 
 
 def summarise(label: str, losses: list[int]) -> None:
@@ -268,10 +230,12 @@ def main() -> None:
     games = {'old': 0, 'new': 0}
     try:
         for path in files:
-            got = analyse_game(path, engine, args.depth)
+            got = grade_game(path, engine, args.depth)
             if got is None:
                 continue
-            _colour, moves = got
+            _text, ours_white, _uci, movers, evals = got
+            moves = [(by_white == ours_white, centipawn_loss(evals, i, by_white))
+                     for i, by_white in enumerate(movers)]
             era = 'new' if os.path.getmtime(path) >= cut else 'old'
             games[era] += 1
             ours = [loss for is_ours, loss in moves if is_ours]
