@@ -149,6 +149,7 @@ def _draw_move_rows(
     font: pg.font.Font,
     top_y: int,
     first_global: int,
+    hovered: int | None = None,
 ) -> None:
     """
     Draw tagged moves as numbered full-move rows.
@@ -170,6 +171,8 @@ def _draw_move_rows(
         Where the list starts on screen.
     first_global : int
         Global index of `moves[0]`; 0 for the mainline.
+    hovered : int, optional
+        List-local index under the mouse, shaded as clickable.
     """
     x = panel_x()
     num_x, white_x, black_x = ui.log_columns(x)
@@ -198,9 +201,10 @@ def _draw_move_rows(
                 continue  # e.g. a variation starting on Black's move
 
             is_selected = index == selected
-            if is_selected:
+            if is_selected or index == hovered:
                 select_rect = pg.Rect(cell_x - 8, text_y + 2, cell_width, item_height - 4)
-                pg.draw.rect(screen, config.THEME['panel_select'], select_rect, border_radius=5)
+                cell_color = config.THEME['panel_select' if is_selected else 'button']
+                pg.draw.rect(screen, cell_color, select_rect, border_radius=5)
 
             text_x = cell_x
             tag = tags[index] if index < len(tags) else None
@@ -272,29 +276,37 @@ def draw_review_panel(
         status_surf = font.render(status, True, config.THEME['text_muted'])
         screen.blit(status_surf, (x + ui.PANEL_PAD, 42))
 
+    mouse_pos = pg.mouse.get_pos()
+    hovered = (
+        get_review_log_click_index(mouse_pos, len(moves), cursor, font, variation)
+        if mouse_pos[0] >= x else None
+    )
     if variation is None:
         _draw_move_rows(
-            screen, moves, game_analysis.tags, cursor - 1, font, REVIEW_LOG_TOP, 0
+            screen, moves, game_analysis.tags, cursor - 1, font, REVIEW_LOG_TOP, 0, hovered
         )
+        can_step_back, can_step_forward = cursor > 0, cursor < len(moves)
     else:
         base, var_moves, var_worker, var_cursor = variation
         ui.draw_button(screen, get_variation_back_rect(), 'Back to game', font,
-                       pg.mouse.get_pos(), radius=6, icon='back')
+                       mouse_pos, radius=6, icon='back')
         _draw_move_rows(
             screen, var_moves, var_worker.tags, var_cursor - 1, font,
-            REVIEW_LOG_TOP + VARIATION_BAR_HEIGHT, base
+            REVIEW_LOG_TOP + VARIATION_BAR_HEIGHT, base, hovered
         )
+        # Stepping back off a variation's first move returns to the game
+        can_step_back, can_step_forward = True, var_cursor < len(var_moves)
 
     # Nav buttons
     exit_btn, prev_btn, next_btn, flip_btn = get_review_button_rects()
-    mouse_pos = pg.mouse.get_pos()
-    for btn, label, icon in (
-        (exit_btn, 'Exit Review', 'back'),
-        (prev_btn, None, 'prev'),
-        (next_btn, None, 'next'),
-        (flip_btn, 'Flip Board', 'flip'),
+    for btn, label, icon, enabled in (
+        (exit_btn, 'Exit Review', 'back', True),
+        (prev_btn, None, 'prev', can_step_back),
+        (next_btn, None, 'next', can_step_forward),
+        (flip_btn, 'Flip Board', 'flip', True),
     ):
-        ui.draw_button(screen, btn, label, font, mouse_pos, radius=6, icon=icon)
+        ui.draw_button(screen, btn, label, font, mouse_pos, radius=6, icon=icon,
+                       enabled=enabled)
 
 
 def get_review_log_click_index(
@@ -432,36 +444,6 @@ def draw_move_badge(
     screen.blit(icon, (x + config.SQ_SIZE - size - 1, y + 1))
 
 
-def draw_end_badges(screen: pg.Surface, gs: board.GameState, board_flipped: bool) -> None:
-    """
-    Badge the kings at the final position.
-
-    Checkmate marks the mated king and crowns the winner; a draw badges both.
-    `gs`'s terminal flags must be current.
-    """
-    size = config.EVAL_ICON_BOARD_SIZE
-
-    def blit_on_king(location: tuple[int, int], icon_name: str) -> None:
-        icon = config.EVAL_ICONS_BOARD.get(icon_name)
-        if icon is not None:
-            x, y = graphics.board_to_screen(location[0], location[1], board_flipped)
-            screen.blit(icon, (x + config.SQ_SIZE - size - 1, y + 1))
-
-    if gs.is_checkmate:
-        mated_is_white = gs.white_to_move
-        blit_on_king(
-            gs.white_king_location if mated_is_white else gs.black_king_location,
-            'checkmate_white' if mated_is_white else 'checkmate_black',
-        )
-        blit_on_king(
-            gs.black_king_location if mated_is_white else gs.white_king_location,
-            'winner',
-        )
-    elif gs.is_stalemate:
-        blit_on_king(gs.white_king_location, 'draw_white')
-        blit_on_king(gs.black_king_location, 'draw_black')
-
-
 def draw_best_move_arrow(
     screen: pg.Surface,
     move_tuple: tuple[int, int, int, int, int],
@@ -517,8 +499,9 @@ def draw_review_bars(screen: pg.Surface, gs: board.GameState, font: pg.font.Font
         config.BOARD_WIDTH, config.PLAYER_BAR_HEIGHT
     )
 
+    finished = gs.is_checkmate or gs.is_stalemate
     for rect, color in ((top_rect, top_color), (bottom_rect, bottom_color)):
-        is_active = gs.friendly_color == color
+        is_active = gs.friendly_color == color and not finished
         bar_color = config.THEME['bar_active'] if is_active else config.THEME['bar_bg']
         pg.draw.rect(screen, bar_color, rect)
 
@@ -541,17 +524,17 @@ def get_import_button_rects() -> tuple[pg.Rect, pg.Rect, pg.Rect, pg.Rect]:
     """Rects for the import buttons: (back, paste, clear, analyze)."""
     back_btn = ui.get_back_button_rect()
     box = get_import_text_box()
-    paste_btn = pg.Rect(box.x, box.bottom + 12, 120, 38)
-    clear_btn = pg.Rect(box.x + 132, box.bottom + 12, 120, 38)
-    analyze_btn = pg.Rect(0, 0, 220, 50)
-    analyze_btn.centerx = config.WIDTH // 2
-    analyze_btn.top = box.bottom + 60
+    # One row under the box: the edit actions left, the primary action right
+    top, height = box.bottom + 14, 44
+    paste_btn = pg.Rect(box.x, top, 120, height)
+    clear_btn = pg.Rect(box.x + 132, top, 120, height)
+    analyze_btn = pg.Rect(box.right - 200, top, 200, height)
     return back_btn, paste_btn, clear_btn, analyze_btn
 
 
 def get_import_text_box() -> pg.Rect:
     """Rect of the FEN/PGN text area."""
-    return pg.Rect(60, 180, config.WIDTH - 120, 320)
+    return pg.Rect(60, 200, config.WIDTH - 120, 290)
 
 
 def draw_import_menu(
@@ -578,12 +561,13 @@ def draw_import_menu(
     """
     screen.fill(config.THEME['panel_bg'])
 
+    # Title and subtitle sit where the time-control menu puts its own
     title_surf = title_font.render('Game Analysis', True, config.THEME['text'])
-    screen.blit(title_surf, title_surf.get_rect(center=(config.WIDTH // 2, 100)))
+    screen.blit(title_surf, title_surf.get_rect(center=(config.WIDTH // 2, 110)))
     subtitle = font.render(
         'Paste a FEN or a PGN, then hit Analyze', True, config.THEME['text_muted']
     )
-    screen.blit(subtitle, subtitle.get_rect(center=(config.WIDTH // 2, 148)))
+    screen.blit(subtitle, subtitle.get_rect(center=(config.WIDTH // 2, 165)))
 
     # Shows the tail of the buffer; a long PGN will not fit whole
     box = get_import_text_box()
@@ -603,6 +587,16 @@ def draw_import_menu(
         )
         screen.blit(hint, (box.x + 10, box.y + 8))
 
+    # Blinking caret after the last character. _wrap_text drops trailing
+    # spaces, so they are measured back in.
+    if pg.time.get_ticks() // 530 % 2 == 0:
+        last = visible[-1]
+        trailing = len(text) - len(text.rstrip(' ')) if not text.endswith('\n') else 0
+        caret_x = box.x + 10 + font.size(last)[0] + font.size(' ' * trailing)[0]
+        caret_y = box.y + 8 + (len(visible) - 1) * line_height
+        pg.draw.line(screen, config.THEME['text'], (caret_x, caret_y),
+                     (caret_x, caret_y + font.get_height() - 1), 2)
+
     back_btn, paste_btn, clear_btn, analyze_btn = get_import_button_rects()
     for btn, label, accent, icon in (
         (back_btn, 'Back', False, 'back'),
@@ -615,7 +609,7 @@ def draw_import_menu(
     if error:
         error_surf = font.render(error, True, config.THEME['danger'])
         screen.blit(error_surf, error_surf.get_rect(
-            centerx=config.WIDTH // 2, top=analyze_btn.bottom + 14
+            centerx=config.WIDTH // 2, top=analyze_btn.bottom + 16
         ))
 
 

@@ -1,7 +1,9 @@
-"""Move-log hit-testing matches what `draw_move_log` renders."""
+"""The move-log panel: hit-testing matches `draw_move_log`, and the result text."""
 import pygame as pg
 
 import config
+from engine import pgn
+from engine.movegen import generate_legal
 from gui import ui
 
 
@@ -32,3 +34,19 @@ def test_click_on_an_empty_black_cell_selects_nothing():
     font, item_height, _, _, black_x = _setup()
     y = ui.LOG_TOP_PADDING + item_height // 2
     assert ui.get_move_log_click_index((black_x, y), 1, font) is None
+
+
+def test_game_result_names_the_reason():
+    """The result card's text, for each way a game ends."""
+    mate = pgn.game_from_pgn('1. f3 e5 2. g4 Qh4#')
+    generate_legal(mate)
+    assert ui.game_result(mate) == ('0-1', 'Black wins by checkmate')
+    assert ui.game_result(mate, '1-0') == ('1-0', 'White wins on time')
+
+    repeated = pgn.game_from_pgn('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8')
+    generate_legal(repeated)
+    assert ui.game_result(repeated) == ('½-½', 'Draw by threefold repetition')
+
+    ongoing = pgn.game_from_pgn('1. e4')
+    generate_legal(ongoing)
+    assert ui.game_result(ongoing) is None

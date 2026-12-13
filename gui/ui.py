@@ -2,6 +2,8 @@
 Everything drawn that is not the board itself: the menus, the player bars,
 the move log, the control buttons, the promotion menu, and endgame badges.
 """
+import functools
+
 import pygame as pg
 import config
 from engine.board import BP, EMPTY, GameState, INT_TO_CODE, Move
@@ -14,9 +16,12 @@ LOG_LINE_SPACING = 10
 PANEL_PAD = 12
 BUTTON_HEIGHT = 38
 BUTTON_GAP = 8
-# Space reserved for the control buttons; one row taller once "Review Game" joins them
+RESULT_CARD_HEIGHT = 56
+# Space reserved for the control buttons. Once the game ends, "Review Game"
+# and the result card join them.
 LOG_RESERVED_BOTTOM = 3 * (BUTTON_HEIGHT + BUTTON_GAP) + PANEL_PAD + 24
-LOG_RESERVED_BOTTOM_REVIEW = LOG_RESERVED_BOTTOM + BUTTON_HEIGHT + BUTTON_GAP
+LOG_RESERVED_BOTTOM_REVIEW = (LOG_RESERVED_BOTTOM + BUTTON_HEIGHT + BUTTON_GAP
+                              + RESULT_CARD_HEIGHT + BUTTON_GAP)
 
 
 def _log_reserved_bottom(show_review: bool) -> int:
@@ -50,6 +55,7 @@ def draw_button(
     border: bool = False,
     radius: int = 8,
     icon: str | None = None,
+    enabled: bool = True,
 ) -> None:
     """
     Draw one themed rounded button, the shared style of every screen.
@@ -64,7 +70,7 @@ def draw_button(
         their own content.
     font : pygame.font.Font
     mouse_pos : tuple of int, optional
-        When given, the button lightens on hover.
+        When given, the button lightens on hover and darkens while pressed.
     accent : bool, optional
         The green call-to-action style.
     border : bool, optional
@@ -73,22 +79,28 @@ def draw_button(
         Corner radius: 8 in menus, 5 in the panel.
     icon : str, optional
         A `draw_icon` name, drawn left of the label, or centered without one.
+    enabled : bool, optional
+        False draws a recessed button with muted text and no hover, for an
+        action that would do nothing right now.
     """
-    hovered = mouse_pos is not None and rect.collidepoint(mouse_pos)
-    if accent:
-        color = config.THEME['accent_hover'] if hovered else config.THEME['accent']
+    hovered = enabled and mouse_pos is not None and rect.collidepoint(mouse_pos)
+    pressed = hovered and pg.mouse.get_pressed()[0]
+    if not enabled:
+        color = config.THEME['panel_row']
+    elif accent:
+        color = config.THEME['accent_press' if pressed else 'accent_hover' if hovered else 'accent']
     else:
-        color = config.THEME['button_hover'] if hovered else config.THEME['button']
+        color = config.THEME['button_press' if pressed else 'button_hover' if hovered else 'button']
     pg.draw.rect(screen, color, rect, border_radius=radius)
     if border:
         pg.draw.rect(screen, config.THEME['border'], rect, 1, border_radius=radius)
-    text_color = config.THEME['text']
+    text_color = config.THEME['text'] if enabled else config.THEME['text_muted']
     label_surf = font.render(label, True, text_color) if label is not None else None
     if icon is None:
         if label_surf is not None:
             screen.blit(label_surf, label_surf.get_rect(center=rect.center))
         return
-    size = 14
+    size = 18
     if label_surf is None:
         draw_icon(screen, icon, rect.center, size, text_color)
         return
@@ -98,39 +110,24 @@ def draw_button(
     screen.blit(label_surf, label_surf.get_rect(midleft=(left + size + 8, rect.centery)))
 
 
+# Button icons: white-stroked SVGs, tinted per color at draw time
+ICON_NAMES: tuple[str, ...] = ('back', 'prev', 'next', 'flip', 'restart', 'review', 'close')
+ICONS_DIR = graphics.PROJECT_ROOT / 'assets' / 'icons'
+
+
+@functools.cache
+def _icon_surface(name: str, size: int, rgba: tuple[int, int, int, int]) -> pg.Surface:
+    """`name`'s icon rasterized at `size` px and tinted to `rgba`, built once."""
+    surface = pg.image.load_sized_svg(ICONS_DIR / f'{name}.svg', (size, size))
+    surface.fill(rgba, special_flags=pg.BLEND_RGBA_MULT)
+    return surface
+
+
 def draw_icon(screen: pg.Surface, name: str, center: tuple[int, int], size: int,
               color: pg.Color) -> None:
-    """
-    Draw a small line icon: 'prev', 'next', 'back', 'flip', 'restart' or 'review'.
-
-    Built from pygame primitives so no icon files or fonts are needed.
-    """
-    cx, cy = center
-    h = size // 2
-    width = 2
-    if name in ('prev', 'next', 'back'):
-        d = -1 if name in ('prev', 'back') else 1
-        tip = (cx + d * h // 2, cy)
-        pg.draw.lines(screen, color, False,
-                      [(cx - d * h // 2, cy - h), tip, (cx - d * h // 2, cy + h)], width + 1)
-        if name == 'back':
-            pg.draw.line(screen, color, tip, (cx + h, cy), width + 1)
-    elif name == 'flip':
-        # Two opposed arrows: up on the left, down on the right
-        for x, d in ((cx - h // 2, -1), (cx + h // 2, 1)):
-            pg.draw.line(screen, color, (x, cy - h), (x, cy + h), width)
-            tip_y = cy + d * h
-            pg.draw.polygon(screen, color, [(x, tip_y + d * 2), (x - 4, tip_y - d * 3), (x + 4, tip_y - d * 3)])
-    elif name == 'restart':
-        rect = pg.Rect(0, 0, size, size)
-        rect.center = center
-        pg.draw.arc(screen, color, rect, 0.6, 5.6, width)
-        tip = (rect.right - 1, cy - 3)
-        pg.draw.polygon(screen, color, [(tip[0] + 3, tip[1] - 5), (tip[0] - 4, tip[1] - 1), (tip[0] + 3, tip[1] + 3)])
-    elif name == 'review':
-        # A magnifier
-        pg.draw.circle(screen, color, (cx - 2, cy - 2), h - 2, width)
-        pg.draw.line(screen, color, (cx + h // 2 - 1, cy + h // 2 - 1), (cx + h, cy + h), width + 1)
+    """Draw one of `ICON_NAMES` centered on `center`, `size` px square."""
+    icon = _icon_surface(name, size, (color.r, color.g, color.b, color.a))
+    screen.blit(icon, icon.get_rect(center=center))
 
 
 def compute_captured_material(board: list[list[int]]) -> tuple[dict[str, list[str]], int]:
@@ -171,6 +168,41 @@ def compute_captured_material(board: list[list[int]]) -> tuple[dict[str, list[st
     white_points = sum(POINT_VALUES[k] for k in captured['w'])
     black_points = sum(POINT_VALUES[k] for k in captured['b'])
     return captured, white_points - black_points
+
+
+def game_result(gs: GameState, forced_result: str | None = None) -> tuple[str, str] | None:
+    """
+    The score and its reason once the game has ended, else None.
+
+    Parameters
+    ----------
+    gs : GameState
+        Its terminal flags must be current.
+    forced_result : str, optional
+        '1-0' or '0-1' for a game lost on time.
+
+    Returns
+    -------
+    tuple of str or None
+        `(score, reason)`, e.g. `('0-1', 'Black wins by checkmate')`.
+    """
+    if forced_result is not None:
+        winner = 'White' if forced_result == '1-0' else 'Black'
+        return forced_result, f'{winner} wins on time'
+    if gs.is_checkmate:
+        if gs.white_to_move:
+            return '0-1', 'Black wins by checkmate'
+        return '1-0', 'White wins by checkmate'
+    if gs.is_stalemate:
+        # movegen folds the 50-move rule and threefold into is_stalemate
+        if gs.halfmove_clock >= 100:
+            reason = 'Draw by the 50-move rule'
+        elif gs.zobrist_history.count(gs.zobrist_key) >= 3:
+            reason = 'Draw by threefold repetition'
+        else:
+            reason = 'Draw by stalemate'
+        return '½-½', reason
+    return None
 
 
 def format_clock(seconds: float) -> str:
@@ -315,9 +347,15 @@ def draw_main_menu(
     screen: pg.Surface,
     title_font: pg.font.Font,
     button_font: pg.font.Font,
-    mouse_pos: tuple[int, int]
+    mouse_pos: tuple[int, int],
+    show_piece_sets: bool = True,
 ) -> None:
-    """Draw the start menu: opponent choice, analysis, and the piece set."""
+    """
+    Draw the start menu: opponent choice, analysis, and the piece set.
+
+    `show_piece_sets` is False when only one set is installed, since the
+    selector would then cycle to the same set.
+    """
     screen.fill(config.THEME['panel_bg'])
 
     # Title and subtitle
@@ -345,6 +383,8 @@ def draw_main_menu(
         draw_button(screen, rect, label, button_font, mouse_pos, accent=rect is vs_ai_btn, border=True)
 
     # Piece-set selector: cycles the sets under pieces/, with a knight preview
+    if not show_piece_sets:
+        return
     piece_btn = get_piece_set_button_rect()
     draw_button(screen, piece_btn, None, button_font, mouse_pos, border=True)
 
@@ -405,9 +445,12 @@ def draw_player_bars(
     )
 
     captured, material_diff = compute_captured_material(gs.board)
+    # After mate or a draw nobody is "to move". A flag still marks the loser,
+    # whose clock stays lit at 0:00.
+    finished = gs.is_checkmate or gs.is_stalemate
 
     for rect, name, color in bars:
-        is_active = gs.friendly_color == color
+        is_active = gs.friendly_color == color and not finished
         bar_color = config.THEME['bar_active'] if is_active else config.THEME['bar_bg']
         pg.draw.rect(screen, bar_color, rect)
 
@@ -464,22 +507,13 @@ def draw_color_swatch(screen: pg.Surface, bar: pg.Rect, color: str) -> pg.Rect:
     return pg.Rect(center[0] - radius, center[1] - radius, 2 * radius, 2 * radius)
 
 
-def time_forfeit_banner(screen: pg.Surface, flag_fallen_color: str) -> None:
-    """Banner announcing that `flag_fallen_color`'s clock reached zero."""
-    loser = 'White' if flag_fallen_color == 'w' else 'Black'
-    winner = 'Black' if flag_fallen_color == 'w' else 'White'
-    center_x = config.BOARD_WIDTH // 2
-    center_y = config.BOARD_TOP + config.BOARD_HEIGHT // 2
-    draw_badge(screen, f"{loser} flags, {winner} wins",
-               config.THEME['bar_bg'], config.THEME['text'], center_x, center_y)
-
-
 def draw_move_log(
     screen: pg.Surface,
     gs: GameState,
     font: pg.font.Font,
     forced_result: str | None = None,
     show_review: bool = False,
+    can_redo: bool = False,
 ) -> None:
     """
     Draw the notation history panel and the control buttons.
@@ -494,8 +528,16 @@ def draw_move_log(
         A result string to show instead of reading the game state, for a game
         that ended on the clock rather than by the rules.
     show_review : bool, optional
-        Adds the "Review Game" button; must match `get_control_button_rects`.
+        True once the game has ended: adds the result card and the "Review
+        Game" button. Must match `get_control_button_rects`.
+    can_redo : bool, optional
+        Undone moves are waiting, so the "next" button is live.
     """
+    mouse_pos = pg.mouse.get_pos()
+    hovered_index = (
+        get_move_log_click_index(mouse_pos, len(gs.move_log), font, show_review)
+        if mouse_pos[0] >= config.BOARD_WIDTH else None
+    )
     panel_rect = pg.Rect(config.BOARD_WIDTH, 0, config.MOVE_LOG_PANEL_WIDTH, config.MOVE_LOG_PANEL_HEIGHT)
     pg.draw.rect(screen, config.THEME['panel_bg'], panel_rect)
 
@@ -536,58 +578,53 @@ def draw_move_log(
         num_surface = font.render(num_str, True, config.THEME['text_muted'])
         screen.blit(num_surface, (num_x, text_offset_y))
 
-        # White's move
-        is_w_selected = (i * 2 == current_move_index)
-        if is_w_selected:
-            w_bg_rect = pg.Rect(w_x - 8, text_y + 2, cell_width, item_height - 4)
-            pg.draw.rect(screen, config.THEME['panel_select'], w_bg_rect, border_radius=5)
-            w_color = config.THEME['text']
-        else:
-            w_color = config.THEME['text_dim']
-
-        w_surface = font.render(w_move, True, w_color)
-        screen.blit(w_surface, (w_x, text_offset_y))
-
-        # Black's move
-        if b_move:
-            is_b_selected = (i * 2 + 1 == current_move_index)
-            if is_b_selected:
-                b_bg_rect = pg.Rect(b_x - 8, text_y + 2, cell_width, item_height - 4)
-                pg.draw.rect(screen, config.THEME['panel_select'], b_bg_rect, border_radius=5)
-                b_color = config.THEME['text']
-            else:
-                b_color = config.THEME['text_dim']
-
-            b_surface = font.render(b_move, True, b_color)
-            screen.blit(b_surface, (b_x, text_offset_y))
+        for index, cell_x, move_text in ((i * 2, w_x, w_move), (i * 2 + 1, b_x, b_move)):
+            if not move_text:
+                continue
+            is_selected = index == current_move_index
+            if is_selected or index == hovered_index:
+                cell_rect = pg.Rect(cell_x - 8, text_y + 2, cell_width, item_height - 4)
+                cell_color = config.THEME['panel_select' if is_selected else 'button']
+                pg.draw.rect(screen, cell_color, cell_rect, border_radius=5)
+            color = config.THEME['text'] if is_selected else config.THEME['text_dim']
+            screen.blit(font.render(move_text, True, color), (cell_x, text_offset_y))
 
         text_y += item_height
-
-    # Result line: checkmate, stalemate, or a clock flag
-    if forced_result is not None:
-        end_surface = font.render(forced_result, True, config.THEME['text_muted'])
-        screen.blit(end_surface, (config.BOARD_WIDTH + 15, text_y))
-    elif gs.is_stalemate:
-        end_surface = font.render("1/2-1/2", True, config.THEME['text_muted'])
-        screen.blit(end_surface, (config.BOARD_WIDTH + 15, text_y))
-    elif gs.is_checkmate:
-        end_text = "0-1" if gs.white_to_move else "1-0"
-        end_surface = font.render(end_text, True, config.THEME['text_muted'])
-        screen.blit(end_surface, (config.BOARD_WIDTH + 15, text_y))
 
     # Control buttons; "Review Game" only exists once the game has ended
     menu_btn, review_btn, prev_btn, next_btn, restart_btn, flip_btn = \
         get_control_button_rects(show_review)
 
-    buttons: list[tuple[pg.Rect, str | None, str]] = [
-        (menu_btn, 'Main Menu', 'back'), (prev_btn, None, 'prev'), (next_btn, None, 'next'),
-        (restart_btn, 'Restart', 'restart'), (flip_btn, 'Flip', 'flip'),
+    result = game_result(gs, forced_result)
+    if show_review and result is not None:
+        card = pg.Rect(menu_btn.x, menu_btn.y - BUTTON_GAP - RESULT_CARD_HEIGHT,
+                       menu_btn.width, RESULT_CARD_HEIGHT)
+        draw_result_card(screen, card, *result)
+
+    buttons: list[tuple[pg.Rect, str | None, str, bool]] = [
+        (menu_btn, 'Main Menu', 'back', True),
+        (prev_btn, None, 'prev', bool(gs.move_log)),
+        (next_btn, None, 'next', can_redo),
+        (restart_btn, 'Restart', 'restart', True),
+        (flip_btn, 'Flip', 'flip', True),
     ]
     if show_review:
-        buttons.insert(1, (review_btn, 'Review Game', 'review'))
-    mouse_pos = pg.mouse.get_pos()
-    for btn, txt, icon in buttons:
-        draw_button(screen, btn, txt, font, mouse_pos, radius=6, icon=icon)
+        buttons.insert(1, (review_btn, 'Review Game', 'review', True))
+    for btn, txt, icon, enabled in buttons:
+        draw_button(screen, btn, txt, font, mouse_pos, radius=6, icon=icon, enabled=enabled)
+
+
+def draw_result_card(screen: pg.Surface, rect: pg.Rect, score: str, reason: str) -> None:
+    """Draw the finished game's score over its reason, centered in `rect`."""
+    pg.draw.rect(screen, config.THEME['bar_bg'], rect, border_radius=6)
+    pg.draw.rect(screen, config.THEME['border'], rect, 1, border_radius=6)
+    score_surf = config.font(18, bold=True).render(score, True, config.THEME['text'])
+    reason_surf = config.font(14).render(reason, True, config.THEME['text_dim'])
+    gap = 2
+    top = rect.centery - (score_surf.get_height() + gap + reason_surf.get_height()) // 2
+    screen.blit(score_surf, score_surf.get_rect(centerx=rect.centerx, top=top))
+    screen.blit(reason_surf, reason_surf.get_rect(
+        centerx=rect.centerx, top=top + score_surf.get_height() + gap))
 
 
 def get_move_log_click_index(
@@ -692,11 +729,17 @@ def draw_promotion_menu(
     screen: pg.Surface,
     move: Move,
     board_flipped: bool,
-    font: pg.font.Font
 ) -> None:
-    """Draw the promotion piece picker over the board."""
+    """Draw the promotion piece picker over a dimmed board."""
     color = 'w' if move.piece_moved < BP else 'b'
     menu_bg_rect, shadow_rect, menu_rects = get_promotion_menu_rects(move, board_flipped)
+    mouse_pos = pg.mouse.get_pos()
+
+    # Dim the board, so the picker reads as modal: any other click cancels
+    board_rect = pg.Rect(config.BOARD_LEFT, config.BOARD_TOP, config.BOARD_WIDTH, config.BOARD_HEIGHT)
+    dim = pg.Surface(board_rect.size, pg.SRCALPHA)
+    dim.fill((0, 0, 0, 110))
+    screen.blit(dim, board_rect.topleft)
 
     # Drop shadow: a semi-transparent black rect, no real blur
     shadow_surface = pg.Surface((shadow_rect.width, shadow_rect.height), pg.SRCALPHA)
@@ -714,6 +757,9 @@ def draw_promotion_menu(
 
     # The pieces and the cancel button
     for rect, option in menu_rects:
+        hovered = rect.collidepoint(mouse_pos)
+        if hovered and option != 'x':
+            pg.draw.rect(screen, config.THEME['button_hover'], rect.inflate(-6, -6), border_radius=8)
         if option == 'x':
             # Separator above or below the cancel button
             line_y = rect.top if direction == 1 else rect.bottom
@@ -724,9 +770,8 @@ def draw_promotion_menu(
                 2
             )
 
-            # 'x', centered in its half-height rect
-            text = font.render('x', True, config.THEME['text_muted'])
-            screen.blit(text, text.get_rect(center=rect.center))
+            close_color = config.THEME['text'] if hovered else config.THEME['text_dim']
+            draw_icon(screen, 'close', rect.center, 16, close_color)
         else:
             # The piece itself
             screen.blit(config.IMAGES[color + option], rect)
@@ -737,7 +782,7 @@ def winning_animation(
     white_wins: bool,
     board_flipped: bool
 ) -> None:
-    """Tint both kings and badge them Winner and Checkmate."""
+    """Tint both kings' squares and badge them, as the review does."""
     win_loc = gs.white_king_location if white_wins else gs.black_king_location
     lose_loc = gs.black_king_location if white_wins else gs.white_king_location
 
@@ -750,51 +795,44 @@ def winning_animation(
         surf.fill(rgb)
         screen.blit(surf, pos)
 
-    draw_badge(screen, "Winner", config.THEME['accent'], config.THEME['text'], win_x + config.SQ_SIZE, win_y)
-    draw_badge(screen, "Checkmate", config.THEME['clock_low_bg'], config.THEME['text'], lose_x + config.SQ_SIZE, lose_y)
+    draw_end_badges(screen, gs, board_flipped)
 
 def stalemate_animation(screen: pg.Surface, gs: GameState, board_flipped: bool) -> None:
-    """Grey out both kings and badge them Draw."""
+    """Grey out both kings' squares and badge them as drawn."""
     gray_surface = pg.Surface((config.SQ_SIZE, config.SQ_SIZE), pg.SRCALPHA)
     gray_surface.fill((150, 150, 150, 150))
 
     for king_location in [gs.white_king_location, gs.black_king_location]:
         x, y = graphics.board_to_screen(king_location[0], king_location[1], board_flipped)
         screen.blit(gray_surface, (x, y))
-        draw_badge(screen, "Draw", config.THEME['bar_bg'], config.THEME['text'], x + config.SQ_SIZE, y)
+    draw_end_badges(screen, gs, board_flipped)
 
-def draw_badge(
-    screen: pg.Surface,
-    text: str,
-    bg_color: pg.Color,
-    text_color: pg.Color,
-    center_x: int,
-    center_y: int
-) -> None:
+
+def draw_end_badges(screen: pg.Surface, gs: GameState, board_flipped: bool) -> None:
     """
-    Draw a rounded text badge, clamped to stay on the board.
+    Badge the kings at the final position, in the square's top-right corner.
 
-    Parameters
-    ----------
-    screen : pygame.Surface
-    text : str
-        The badge text.
-    bg_color, text_color : pygame.Color
-    center_x, center_y : int
-        Where to center it, before clamping.
+    Checkmate marks the mated king and crowns the winner; a draw badges both.
+    `gs`'s terminal flags must be current.
     """
-    text_surface = config.font(14, bold=True).render(text, True, text_color)
-    text_rect = text_surface.get_rect()
+    size = config.EVAL_ICON_BOARD_SIZE
 
-    padding_x, padding_y = 12, 6
-    badge_rect = pg.Rect(0, 0, text_rect.width + padding_x, text_rect.height + padding_y)
-    badge_rect.center = (center_x, center_y)
+    def blit_on_king(location: tuple[int, int], icon_name: str) -> None:
+        icon = config.EVAL_ICONS_BOARD.get(icon_name)
+        if icon is not None:
+            x, y = graphics.board_to_screen(location[0], location[1], board_flipped)
+            screen.blit(icon, (x + config.SQ_SIZE - size - 1, y + 1))
 
-    # Keep the badge on the board
-    badge_rect.clamp_ip(
-        pg.Rect(config.BOARD_LEFT, config.BOARD_TOP, config.BOARD_WIDTH, config.BOARD_HEIGHT)
-    )
-
-    pg.draw.rect(screen, bg_color, badge_rect, border_radius=10)
-    text_rect.center = badge_rect.center
-    screen.blit(text_surface, text_rect)
+    if gs.is_checkmate:
+        mated_is_white = gs.white_to_move
+        blit_on_king(
+            gs.white_king_location if mated_is_white else gs.black_king_location,
+            'checkmate_white' if mated_is_white else 'checkmate_black',
+        )
+        blit_on_king(
+            gs.black_king_location if mated_is_white else gs.white_king_location,
+            'winner',
+        )
+    elif gs.is_stalemate:
+        blit_on_king(gs.white_king_location, 'draw_white')
+        blit_on_king(gs.black_king_location, 'draw_black')
