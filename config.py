@@ -31,9 +31,7 @@ DIMENSION = 8  # Dimensions of a chess board are 8x8
 SQ_SIZE = BOARD_WIDTH // DIMENSION
 
 # Framerate settings
-# 60, not 20: macOS window drags felt laggy at 20 on a measured A/B. A frame
-# draws in under 2.5 ms, so the cost is small.
-MAX_FPS = 60
+MAX_FPS = 20
 ANIMATION_FPS = 60
 
 # AI search settings
