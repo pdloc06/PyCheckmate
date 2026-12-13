@@ -36,12 +36,10 @@ import subprocess
 import sys
 import time
 
-from engine import pgn
-from engine.board import GameState
+from engine.analysis import accuracy_from_drops, win_percent
 from engine.tools.sf_review import (
-    BLUNDER, DEFAULT_RECORDS, INACCURACY, MAX_CPL, MISTAKE, OUR_NAME,
-    SF_HASH_MB, SF_THREADS, find_stockfish, move_accuracy, white_pov,
-    win_percent,
+    BLUNDER, DEFAULT_RECORDS, INACCURACY, MISTAKE, SF_HASH_MB, SF_THREADS,
+    centipawn_loss, find_stockfish, grade_game,
 )
 from engine.uci_client import EngineClientError, UciEngineClient
 
@@ -63,9 +61,9 @@ DEFAULT_DEPTH = 14
 
 POLL_SECONDS = 30
 
-# A live game means lichess-bot spawned the engine. The module path is
-# specific enough not to catch this watcher or an editor.
-ENGINE_PROCESS_PATTERN = 'engine.uci'
+# A live game means lichess-bot spawned the engine. deploy/setup.sh tags its
+# command line, so the GUI's own engine.uci subprocess does not count.
+ENGINE_PROCESS_PATTERN = 'engine.uci lichess-bot'
 
 # Wait after the bot goes idle: a new game usually follows quickly, and being
 # mid-search when it does is the contention this exists to avoid.
@@ -86,7 +84,8 @@ def engine_version() -> str:
     Returns
     -------
     str
-        Short git revision, ``-dirty`` when the tree has uncommitted changes,
+        Short git revision, ``-dirty`` when tracked files under `engine/` or
+        `books/` have uncommitted changes,
         ``'unknown'`` outside a checkout.
     """
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -95,7 +94,9 @@ def engine_version() -> str:
                              capture_output=True, text=True, timeout=10, check=False)
         if rev.returncode != 0:
             return 'unknown'
-        dirty = subprocess.run(['git', '-C', root, 'status', '--porcelain'],
+        # Untracked files and docs never change play, so they don't count
+        dirty = subprocess.run(['git', '-C', root, 'status', '--porcelain',
+                                '--untracked-files=no', '--', ':/engine', ':/books'],
                                capture_output=True, text=True, timeout=10, check=False)
         suffix = '-dirty' if dirty.stdout.strip() else ''
         return rev.stdout.strip() + suffix
@@ -256,36 +257,16 @@ def analyse(path: str, engine: UciEngineClient, depth: int,
     dict or None
         None when the file will not parse or the bot did not play in it.
     """
-    with open(path, encoding='utf-8', errors='replace') as handle:
-        text = handle.read()
+    got = grade_game(path, engine, depth)
+    if got is None:
+        return None
+    text, ours_white, uci_moves, movers, evals = got
 
     def header(name: str) -> str:
         found = re.search(rf'\[{name} "([^"]*)"', text)
         return found.group(1) if found else ''
 
     white, black = header('White'), header('Black')
-    if OUR_NAME not in (white, black):
-        return None
-    ours_white = white == OUR_NAME
-
-    try:
-        _fen, sans = pgn.parse_pgn(text)
-    except pgn.PgnError:
-        return None
-
-    gs = GameState()
-    uci_moves: list[str] = []
-    movers: list[bool] = []
-    for san in sans:
-        try:
-            move = pgn.san_to_move(gs, san)
-        except pgn.PgnError:
-            break
-        movers.append(gs.white_to_move)
-        uci_moves.append(move.get_uci_notation())
-        gs.make_move(move, annotate=False)
-    if len(uci_moves) < 2:
-        return None
 
     time_control = header('TimeControl')
     increment = 0.0
@@ -296,17 +277,8 @@ def analyse(path: str, engine: UciEngineClient, depth: int,
             increment = 0.0
     clocks = parse_clocks(text)
 
-    # Each position is evaluated once: the "after" of one move is the
-    # "before" of the next
-    evals: list[int] = []
-    for i in range(len(uci_moves) + 1):
-        _best, score, is_mate = engine.analyse(uci_moves[:i], depth)
-        evals.append(white_pov(score, is_mate, i % 2 == 0))
-
     moves = []
     for i, by_white in enumerate(movers):
-        swing = evals[i] - evals[i + 1] if by_white else evals[i + 1] - evals[i]
-        loss = min(max(swing, 0), MAX_CPL)
         # Win% is from the point of view of whoever just moved
         before = win_percent(evals[i] if by_white else -evals[i])
         after = win_percent(evals[i + 1] if by_white else -evals[i + 1])
@@ -315,8 +287,8 @@ def analyse(path: str, engine: UciEngineClient, depth: int,
             'move_number': i // 2 + 1,
             'uci': uci_moves[i],
             'ours': by_white == ours_white,
-            'cpl': loss,
-            'accuracy': round(move_accuracy(before, after), 2),
+            'cpl': centipawn_loss(evals, i, by_white),
+            'accuracy': round(accuracy_from_drops([max(0.0, before - after)]), 2),
             'eval_before': evals[i],
             'eval_after': evals[i + 1],
             'seconds': round(seconds_spent(clocks, i, increment), 2),

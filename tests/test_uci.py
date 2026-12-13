@@ -174,3 +174,13 @@ def test_rejected_position_never_searches_the_previous_one(monkeypatch, capsys):
     monkeypatch.setattr('sys.stdin', io.StringIO(script))
     uci.main()
     assert 'bestmove 0000' in capsys.readouterr().out
+
+
+def test_malformed_fen_is_rejected_not_fatal(monkeypatch, capsys):
+    """A bad piece letter is reported, and the engine keeps answering."""
+    import io
+    script = 'position fen 4k3/8/8/8/8/8/8/4K2X w - - 0 1\ngo depth 1\nisready\nquit\n'
+    monkeypatch.setattr('sys.stdin', io.StringIO(script))
+    uci.main()
+    out = capsys.readouterr().out
+    assert 'bestmove 0000' in out and 'readyok' in out

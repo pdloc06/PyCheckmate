@@ -224,6 +224,12 @@ def _parse_imported_game(text: str) -> board.GameState:
         if placement.count('K') != 1 or placement.count('k') != 1:
             raise ValueError('A FEN needs exactly one king per side')
         gs = board.GameState.from_fen(stripped)
+        # The side that just moved cannot still be in check: the engine
+        # would answer by capturing the king
+        gs.white_to_move = not gs.white_to_move
+        if gs.check_pins_checks()[0]:
+            raise ValueError('The side not to move is in check')
+        gs.white_to_move = not gs.white_to_move
         generate_legal(gs)  # prime the check and terminal flags
         return gs
 

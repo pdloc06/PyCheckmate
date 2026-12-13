@@ -107,6 +107,18 @@ def test_en_passant_capture_resolves_a_check():
     assert (4, 6, 5, 7, 2) in ai_moves  # (start g4, end h3, type 2 = en passant)
 
 
+def test_en_passant_along_the_pin_ray():
+    """
+    A diagonally pinned pawn may capture en passant toward its own king: it
+    stays on the pin ray. King c7, pawn e5, bishop f4 pin along c7-f4; Black
+    has just played d7-d5. Covers both move pipelines.
+    """
+    gs = GameState.from_fen('8/2K5/8/3pP3/5b2/8/8/k7 w - d6 0 1')
+
+    assert Move.en_passant((3, 4), (2, 3), gs.board) in generate_legal(gs)
+    assert (3, 4, 2, 3, 2) in generate_legal(gs, for_ai=True)
+
+
 def test_queenside_castling_with_b1_attacked(custom_gs):
     """
     Queenside castling is legal with b1 attacked: only the king's own path
