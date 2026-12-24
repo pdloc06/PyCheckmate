@@ -92,7 +92,7 @@ re-opened the stream, which is exactly what the rate limiter punishes. A plain
 script replaced launchd.
 
 `bot` in this repo is that script. It finds the clone through
-`LICHESS_BOT_DIR` (default `~/PycharmProjects/lichess-bot`), so link it onto
+`LICHESS_BOT_DIR` (default `~/Projects/lichess-bot`), so link it onto
 your PATH from here:
 
 ```

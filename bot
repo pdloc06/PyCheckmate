@@ -18,7 +18,7 @@ set -u
 # They stay explicit, but are overridable so a fresh checkout on a differently
 # organised machine needs no edit to this file — the same two variables
 # deploy/setup.sh accepts.
-BOT_DIR="${LICHESS_BOT_DIR:-$HOME/PycharmProjects/lichess-bot}"   # the clone: run.sh, .venv, .token
+BOT_DIR="${LICHESS_BOT_DIR:-$HOME/Projects/lichess-bot}"   # the clone: run.sh, .venv, .token
 PIDFILE="$BOT_DIR/bot.pid"
 LOG="$BOT_DIR/bot.log"
 LOG_MAX_BYTES=52428800   # 50 MB; see the rotation note in `bot up`
@@ -26,7 +26,7 @@ LOG_MAX_BYTES=52428800   # 50 MB; see the rotation note in `bot up`
 # in the idle gap after it finishes, so a multi-day unattended run arrives
 # with its analysis already done. It lives in the PyCheckmate repo's venv, not
 # lichess-bot's, so the venv sweep below cannot see it -- hence its own pid.
-ENGINE_DIR="${PYCHECKMATE_DIR:-$HOME/PycharmProjects/PyCheckmate}"
+ENGINE_DIR="${PYCHECKMATE_DIR:-$HOME/Projects/PyCheckmate}"
 # The engine process `bot down` waits on before stopping, so a game in progress
 # is never killed and forfeited. PyCheckmate runs as `python -m engine.uci`;
 # CPyCheckmate is a native binary, so its `cbot` wrapper overrides this with the
@@ -108,7 +108,7 @@ up)
     # concurrency 4 forfeit games on time. Rated games measured under that
     # contention are worthless, and PyCheckmate's are the ones its README and
     # the LinkedIn write-up quote.
-    for other in "$HOME"/PycharmProjects/lichess-bot*/bot.pid; do
+    for other in "$HOME"/Projects/lichess-bot*/bot.pid; do
         [ "$other" = "$PIDFILE" ] && continue
         [ -f "$other" ] || continue
         if kill -0 "$(cat "$other")" 2>/dev/null; then

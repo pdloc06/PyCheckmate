@@ -11,7 +11,7 @@ has been off for months, start here rather than at Setup, which assumes a fresh
 machine.
 
 ```bash
-cd ~/PycharmProjects/PyCheckmate
+cd ~/Projects/PyCheckmate
 git pull                       # the engine runs from the working tree, see below
 ./deploy/setup.sh              # idempotent: re-pushes config, re-applies the patch
 bot up && bot status
@@ -61,7 +61,7 @@ installs the config, links `game_records/` to `~/.local/share/pycheckmate/`, and
 generates the launcher that points it at this engine.
 It is idempotent, so re-running it is safe, and it reports anything it cannot
 supply itself. Set `LICHESS_BOT_DIR` to put the clone somewhere other than
-`~/PycharmProjects/lichess-bot`.
+`~/Projects/lichess-bot`.
 
 Two things it cannot do for you:
 
