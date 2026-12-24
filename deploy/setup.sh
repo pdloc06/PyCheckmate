@@ -7,14 +7,14 @@
 # launcher — plus this script to apply them. Re-running it is safe: every step
 # checks before it writes.
 #
-#   ./deploy/setup.sh            # clone (or reuse) ~/PycharmProjects/lichess-bot
+#   ./deploy/setup.sh            # clone (or reuse) ~/Projects/lichess-bot
 #   LICHESS_BOT_DIR=/somewhere ./deploy/setup.sh
 #
 # Afterwards, `bot up` / `bot down` / `bot status` drive it (see docs/LICHESS_BOT.md).
 set -euo pipefail
 
 PYCHECKMATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LICHESS_BOT_DIR="${LICHESS_BOT_DIR:-$HOME/PycharmProjects/lichess-bot}"
+LICHESS_BOT_DIR="${LICHESS_BOT_DIR:-$HOME/Projects/lichess-bot}"
 UPSTREAM="https://github.com/lichess-bot-devs/lichess-bot"
 # The revision this delta was captured against. A newer upstream is usually
 # fine, but if the patch below fails to apply, this is the commit that works.
