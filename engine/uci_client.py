@@ -10,8 +10,10 @@ the Lichess bridge uses, so the GUI exercises exactly the code the bot does.
 The subprocess is kept alive between moves on purpose: PyPy's JIT compiles the
 hot loops during the first searches, and later moves get the warmed-up speed.
 """
+import shlex
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -62,6 +64,27 @@ def resolve_engine_command() -> list[str] | None:
             return [path, *UCI_MODULE_ARGS]
 
     return None
+
+
+def engine_command(command: str | None, checkout: str | Path = PROJECT_ROOT) -> list[str]:
+    """
+    The command that starts an engine, for the measuring tools.
+
+    Parameters
+    ----------
+    command : str or None
+        A shell-style command, such as `.venv/bin/python -m core.uci`. A
+        relative program path is looked up in `checkout`, so each version runs
+        on its own interpreter. None means this engine, under PyPy if possible.
+    checkout : str or Path
+        The folder the engine runs in.
+    """
+    if command is None:
+        return resolve_engine_command() or [sys.executable, *UCI_MODULE_ARGS]
+    program, *arguments = shlex.split(command)
+    if '/' in program:
+        program = str(Path(checkout).resolve() / program)
+    return [program, *arguments]
 
 
 class UciEngineClient:
