@@ -440,3 +440,32 @@ audit stopped untracked files from marking records `-dirty`.
   0.67 million on CPython, so `core/` is about 9 times faster than its best.
 - On 28,370 positions from 150 random games, legal moves matched v1.0.0 with no
   difference.
+
+### Stage 2 engine against v1.0.0, 2026-12-26
+
+100 games at 60+0, two at a time, 50 openings played from both sides, on the
+same MacBook Air. v2 has material and piece-square tables only, and none of the
+stage 3 pruning.
+
+| | v2 as White | v2 as Black | Total |
+| --- | --- | --- | --- |
+| Wins | 20 | 23 | 43 |
+| Draws | 9 | 9 | 18 |
+| Losses | 21 | 18 | 39 |
+
+- **52%, +14 ±68 Elo: about equal.** The sample cannot separate the two.
+- No crash, illegal move or time loss. All 13,372 moves replay under v1.0.0's
+  rules. The least time v2 had left was 1.6 s.
+- v2 searches about 1.9 million positions per second, yet its median depth was 8
+  against v1.0.0's 9: v1.0.0 has null move and late move reductions.
+- `stop` during `go infinite` was answered in 0.1 ms at worst over 21 tries.
+- Bench fingerprint: 5,950,313 positions.
+
+**A first match was stopped after about 13 games.** v2 lost game 11 on time by
+6 ms, at move 171. The clock rules came from v1.0.0, whose 0.05 s minimum per
+move uses up the last second of a long game without increment. In that last
+second a v2 move now takes 1% of what is left. v1.0.0 still has the old rule.
+
+**Cached code crashed where fresh code worked.** `search_root` passed a literal
+`1` to the recursive `negamax`. Compiled in the same process it ran; loaded from
+Numba's cache it crashed. `test_compile_modes.py` now runs the search twice.
