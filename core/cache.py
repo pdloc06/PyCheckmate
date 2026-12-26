@@ -2,6 +2,7 @@
 import hashlib
 import shutil
 from pathlib import Path
+from typing import Any, cast
 
 import numba
 
@@ -10,9 +11,18 @@ CACHE_ROOT = PACKAGE_DIR.parent / '.numba_cache'
 FOLDERS_TO_KEEP = 3
 
 
-def source_fingerprint() -> str:
-    """Hash the source of every module in the package."""
-    digest = hashlib.sha256()
+# Numba creates its settings at import time, where mypy cannot see them
+numba_config = cast(Any, numba.config)
+
+
+def cache_fingerprint() -> str:
+    """
+    Hash the source of every module, and whether bounds checks are on.
+
+    Numba's cache ignores that setting, so in a shared folder a checked run
+    would reuse unchecked code.
+    """
+    digest = hashlib.sha256(b'checked' if numba_config.BOUNDSCHECK else b'')
     for path in sorted(PACKAGE_DIR.glob('*.py')):
         digest.update(path.name.encode())
         digest.update(path.read_bytes())
@@ -26,7 +36,7 @@ def use_package_cache() -> None:
     Any edit to the package selects a new, empty folder, so stale machine code
     can never run. Only the most recent folders are kept.
     """
-    folder = CACHE_ROOT / source_fingerprint()
+    folder = CACHE_ROOT / cache_fingerprint()
     try:
         folder.mkdir(parents=True, exist_ok=True)
         folder.touch()
@@ -34,6 +44,6 @@ def use_package_cache() -> None:
     except OSError:
         # Read-only checkout or a concurrent cleanup: Numba picks its own place
         return
-    numba.config.CACHE_DIR = str(folder)
+    numba_config.CACHE_DIR = str(folder)
     for old_folder in by_age[FOLDERS_TO_KEEP:]:
         shutil.rmtree(old_folder, ignore_errors=True)

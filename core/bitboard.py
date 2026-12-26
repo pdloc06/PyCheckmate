@@ -5,9 +5,12 @@ Bit 0 is a1, bit 7 is h1 and bit 63 is h8, so `square = rank * 8 + file`.
 Bitboards are always `uint64` and squares always `int64`: mixing the two in one
 expression makes Numba fall back to floating point.
 """
+from collections.abc import Callable
+from typing import Any, cast
+
 import numba
 import numpy as np
-from numba.cpython.unsafe.numbers import leading_zeros, trailing_zeros
+from numba.cpython.unsafe import numbers
 
 from core.jit import compiled
 
@@ -15,6 +18,12 @@ NO_SQUARES = np.uint64(0)
 ONE = np.uint64(1)
 
 NO_SQUARE = -1
+
+# The casts only inform mypy. Numba's own types describe the two instructions as
+# they look while compiling, and an int64 counts as a plain int in `core/`.
+leading_zeros = cast(Callable[[np.uint64], int], numbers.leading_zeros)
+trailing_zeros = cast(Callable[[np.uint64], int], numbers.trailing_zeros)
+to_int64 = cast(Callable[[int], int], np.int64)
 
 
 @compiled
@@ -35,7 +44,8 @@ def without_first(bitboard: np.uint64) -> np.uint64:
     return bitboard & (bitboard - ONE)
 
 
-if numba.config.DISABLE_JIT:
+# Numba creates its settings at import time, where mypy cannot see them
+if cast(Any, numba.config).DISABLE_JIT:
     # The processor instructions below exist only in compiled code
     def first_square(bitboard: np.uint64) -> int:
         """Return the lowest square of a non-empty set."""
@@ -53,17 +63,17 @@ else:
     @compiled
     def first_square(bitboard: np.uint64) -> int:
         """Return the lowest square of a non-empty set."""
-        return np.int64(trailing_zeros(bitboard))
+        return to_int64(trailing_zeros(bitboard))
 
     @compiled
     def last_square(bitboard: np.uint64) -> int:
         """Return the highest square of a non-empty set."""
-        return np.int64(63) - np.int64(leading_zeros(bitboard))
+        return 63 - to_int64(leading_zeros(bitboard))
 
     @compiled
     def count_squares(bitboard: np.uint64) -> int:
         """Return how many squares are in the set."""
-        return np.int64(np.bitwise_count(bitboard))
+        return to_int64(np.bitwise_count(bitboard))
 
 
 def square_name(square: int) -> str:
