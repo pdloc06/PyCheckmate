@@ -23,7 +23,7 @@ NO_SQUARE = -1
 # they look while compiling, and an int64 counts as a plain int in `core/`.
 leading_zeros = cast(Callable[[np.uint64], int], numbers.leading_zeros)
 trailing_zeros = cast(Callable[[np.uint64], int], numbers.trailing_zeros)
-to_int64 = cast(Callable[[int], int], np.int64)
+to_int64 = cast(Callable[[int | np.uint64], int], np.int64)
 
 
 @compiled
@@ -55,10 +55,6 @@ if cast(Any, numba.config).DISABLE_JIT:
     def last_square(bitboard: np.uint64) -> int:
         """Return the highest square of a non-empty set."""
         return int(bitboard).bit_length() - 1
-
-    def count_squares(bitboard: np.uint64) -> int:
-        """Return how many squares are in the set."""
-        return int(bitboard).bit_count()
 else:
     @compiled
     def first_square(bitboard: np.uint64) -> int:
@@ -70,10 +66,15 @@ else:
         """Return the highest square of a non-empty set."""
         return 63 - to_int64(leading_zeros(bitboard))
 
-    @compiled
-    def count_squares(bitboard: np.uint64) -> int:
-        """Return how many squares are in the set."""
-        return to_int64(np.bitwise_count(bitboard))
+
+@compiled
+def count_squares(bitboard: np.uint64) -> int:
+    """Return how many squares are in the set."""
+    count = 0
+    while bitboard:
+        bitboard = without_first(bitboard)
+        count += 1
+    return count
 
 
 def square_name(square: int) -> str:
