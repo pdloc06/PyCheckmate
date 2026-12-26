@@ -14,10 +14,12 @@ so no opening book is needed to avoid replaying one game 20 times.
 
     uv run --no-project python -m engine.tools.selfplay        # 20 games
     uv run --no-project python -m engine.tools.selfplay 5
+    ... -m engine.tools.selfplay 5 --command ".venv/bin/python -m core.uci"   # v2
 
 Exits non-zero on any illegal move or crash, so it doubles as a pre-deploy
 assertion.
 """
+import argparse
 import random
 import sys
 import time
@@ -27,7 +29,7 @@ from engine.uci import clock_move_budget
 from engine.uci_client import (
     EngineClientError,
     UciEngineClient,
-    resolve_engine_command,
+    engine_command,
 )
 from engine.movegen import generate_legal
 
@@ -42,7 +44,7 @@ from engine.movegen import generate_legal
 # speed, so speed work reads as 0 Elo however much it helps.
 DEFAULT_GAMES = 20
 MOVETIME = 0.1   # seconds per move
-DEPTH = 12       # ply cap set above the budget's reach; the clock binds
+DEPTH = 64       # ply cap set above the budget's reach; the clock binds
 MAX_PLIES = 300
 BOOK_ATTEMPTS = 100  # redraws before giving up on a random opening
 
@@ -194,11 +196,15 @@ def play_game(white: UciEngineClient, black: UciEngineClient,
 
 def main() -> None:
     """Play the games; exit non-zero on any illegal move or crash."""
-    games = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_GAMES
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('games', type=int, nargs='?', default=DEFAULT_GAMES)
+    parser.add_argument('--command', help='engine command (default: engine.uci)')
+    args = parser.parse_args()
+    games = args.games
 
     # Two real subprocesses, PyPy when available, reused across all games so
     # the JIT stays warm
-    command = resolve_engine_command() or [sys.executable, '-m', 'engine.uci']
+    command = engine_command(args.command)
     print(f'Engine command: {" ".join(command)}')
     print(f'Playing {games} games at {MOVETIME}s/move (depth cap {DEPTH})\n')
 

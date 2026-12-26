@@ -9,7 +9,7 @@ PyCheckmate is a personal **learning project**: a Pygame chess game with a from-
 | Version | State | Where |
 | --- | --- | --- |
 | **v1.0.0** | Finished; the bot and the game run on it | `engine/`, `gui/`, `main.py` (tag `v1.0.0`) |
-| **v2** | Being built: Numba engine core, then a web interface. Stage 1 (board and moves) is done, stage 2 (a small playable engine) is next | `core/`, tests in `tests/core/` |
+| **v2** | Being built: Numba engine core, then a web interface. Stages 1 (board and moves) and 2 (a small playable engine) are done, stage 3 (a stronger search) is next | `core/`, tests in `tests/core/` |
 
 **v2 rules.** The plan is `handoff/HANDOFF.md` (local only, never commit it; in a worktree, read it from the main checkout); read it before any v2 work.
 
@@ -78,11 +78,14 @@ uv run mypy main.py config.py engine/ gui/ tests/ core/     # types (mypy.ini)
 uv run ruff check .                                         # lint (pyproject.toml)
 uv run --no-project python -m engine.uci                    # UCI REPL
 uv run python -m core.perft                                 # v2: exact move counts + speed
+uv run python -m core.uci                                   # v2: UCI REPL
+uv run python -m core.tools.bench                           # v2: node fingerprint + speed
 
 # Measurement
 uv run --no-project python -m engine.tools.bench            # node counts + speed (-p pypy3.11 to compare)
 uv run --no-project python -m engine.tools.selfplay         # 20 full games over UCI; fails on an illegal move
 uv run --no-project python -m engine.tools.sprt /tmp/baseline   # SPRT vs a baseline worktree
+uv run --no-project python -m engine.tools.sprt . --new-command ".venv/bin/python -m core.uci" --games 100   # v2 vs v1.0.0
 uv run --no-project python -m engine.tools.calibrate        # strength vs limited Stockfish
 uv run --no-project python -m engine.tools.sf_review        # grade game records with Stockfish
 uv run --no-project python -m engine.tools.sf_watch --once  # drain the analysis backlog
@@ -155,6 +158,19 @@ board  <-  movegen  <-  eval  <-  search
 - All art is SVG, rasterized per size with `pg.image.load_sized_svg()`. Use square viewBoxes, and no `<style>` or `<text>` (nanosvg renders those blank). Run `tests/test_assets.py` after adding a piece set.
 - Player 1 plays the bottom color (`'b' if board_flipped else 'w'`); flipping mid-game swaps colors vs the AI, by design.
 - The AI runs on a daemon thread against a copy: the PyPy UCI subprocess when `config.AI_USE_UCI_ENGINE`, else in-process `find_best_move` on `GameState.from_fen(...)` plus copied `zobrist_history`. Results carry a generation number; undo, flip and restart bump it. The worker writes `move` before `generation`.
+
+## Architecture (v2, `core/`)
+
+```
+bitboard <- attacks <- position <- movegen <- evaluate <- search <- engine <- uci
+                                               table <-
+```
+
+- Everything up to `search.py` is compiled. `engine.py` (iterative deepening, limits, the stop switch) and `uci.py` are plain Python.
+- Only `core/jit.py` calls `njit`; use `@compiled`. The cache folder is keyed by the source of the whole package.
+- **Never pass a literal number to a recursive compiled function** from outside it: use `to_int64(...)`. The code works when compiled and crashes when loaded from the cache.
+- Mixing `uint64` and `int64` silently changes the type; convert first.
+- `tests/core/test_compile_modes.py` runs the engine cached, bounds-checked and as plain Python. Run it after any change to compiled code.
 
 ## Tests
 

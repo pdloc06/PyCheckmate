@@ -22,11 +22,10 @@ which is what league the engine is in.
 """
 import argparse
 import math
-import sys
 
 from engine.tools.selfplay import DEPTH, play_game, random_opening
 from engine.tools.sf_review import find_stockfish
-from engine.uci_client import UciEngineClient, resolve_engine_command
+from engine.uci_client import UciEngineClient, engine_command
 import random
 
 # Stockfish's UCI_Elo floor; below this the request is silently clamped
@@ -63,7 +62,8 @@ def spawn_stockfish(elo: int) -> UciEngineClient:
     return engine
 
 
-def play_level(elo: int, games: int, movetime: float) -> tuple[float, int]:
+def play_level(elo: int, games: int, movetime: float,
+               engine: str | None = None) -> tuple[float, int]:
     """
     Play a match against Stockfish at one level.
 
@@ -78,14 +78,15 @@ def play_level(elo: int, games: int, movetime: float) -> tuple[float, int]:
     games : int
     movetime : float
         Per-move budget, both sides.
+    engine : str, optional
+        Command of the engine to measure, see `engine_command`.
 
     Returns
     -------
     tuple of (float, int)
         Points scored by this engine, and games completed.
     """
-    command = resolve_engine_command() or [sys.executable, '-m', 'engine.uci']
-    ours = UciEngineClient(command)
+    ours = UciEngineClient(engine_command(engine))
     theirs = spawn_stockfish(elo)
     book_rng = random.Random(OPENING_SEED)
     points = 0.0
@@ -128,6 +129,7 @@ def main() -> None:
                         help='comma-separated Stockfish UCI_Elo levels')
     parser.add_argument('--games', type=int, default=DEFAULT_GAMES)
     parser.add_argument('--movetime', type=float, default=MOVETIME)
+    parser.add_argument('--command', help='engine to measure (default: engine.uci)')
     args = parser.parse_args()
 
     levels = [int(x) for x in args.levels.split(',')]
@@ -137,7 +139,7 @@ def main() -> None:
     results: list[tuple[int, float, int]] = []
     for elo in levels:
         print(f'  vs Stockfish @ {elo}:')
-        points, played = play_level(elo, args.games, args.movetime)
+        points, played = play_level(elo, args.games, args.movetime, args.command)
         if played:
             results.append((elo, points, played))
         print()

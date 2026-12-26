@@ -29,6 +29,11 @@ statistics. What it adds is the setup that is easy to get subtly wrong:
     PYTHONPATH=. uv run --no-project python -m engine.tools.sprt /tmp/baseline
     ... -m engine.tools.sprt /tmp/baseline --tc 10+0.1 --elo1 5
 
+Either side can be another engine, and `--games` plays a fixed match instead.
+v2 against v1.0.0:
+
+    ... -m engine.tools.sprt . --new-command ".venv/bin/python -m core.uci" --games 100
+
 Read the verdict literally. "H1 accepted" means the change is probably worth
 more than `elo1`; "H0 accepted" means it probably is not, which is *not* the
 same as harmful. A run that stalls without a verdict is neutral in the range
@@ -40,7 +45,7 @@ import shutil
 import subprocess
 import sys
 
-from engine.uci_client import PROJECT_ROOT, resolve_engine_command
+from engine.uci_client import PROJECT_ROOT, engine_command
 
 # The book ships with the repo so a test is reproducible from a clean clone.
 DEFAULT_BOOK = os.path.join(PROJECT_ROOT, 'books', 'uho_5000.epd')
@@ -97,7 +102,7 @@ def find_fastchess() -> str:
              '  cd fastchess && make -j8 && cp fastchess ~/.local/bin/')
 
 
-def engine_args(name: str, checkout: str) -> list[str]:
+def engine_args(name: str, checkout: str, engine: str | None = None) -> list[str]:
     """
     The fastchess arguments that run one checkout as a UCI engine.
 
@@ -110,9 +115,10 @@ def engine_args(name: str, checkout: str) -> list[str]:
         Label for this engine in the output.
     checkout : str
         The repo checkout to run.
+    engine : str, optional
+        Its command, see `engine_command`.
     """
-    command = resolve_engine_command() or [sys.executable, '-m', 'engine.uci']
-    interpreter, module_args = command[0], command[1:]
+    interpreter, *module_args = engine_command(engine, checkout)
     return ['-engine', f'cmd={interpreter}', f'name={name}',
             f'dir={checkout}', f'args={" ".join(module_args)}']
 
@@ -123,6 +129,9 @@ def main() -> None:
     parser.add_argument('baseline', help='path to the baseline checkout')
     parser.add_argument('--new', default=str(PROJECT_ROOT),
                         help='checkout under test (default: this repo)')
+    parser.add_argument('--new-command', help='engine command for the new side (default: engine.uci)')
+    parser.add_argument('--base-command', help='engine command for the baseline (default: engine.uci)')
+    parser.add_argument('--games', type=int, help='play exactly this many games, without an SPRT')
     parser.add_argument('--tc', default=DEFAULT_TC)
     parser.add_argument('--book', default=DEFAULT_BOOK)
     parser.add_argument('--elo0', type=float, default=DEFAULT_ELO0)
@@ -142,25 +151,27 @@ def main() -> None:
 
     command = [
         find_fastchess(),
-        *engine_args('new', os.path.abspath(args.new)),
-        *engine_args('base', os.path.abspath(args.baseline)),
+        *engine_args('new', os.path.abspath(args.new), args.new_command),
+        *engine_args('base', os.path.abspath(args.baseline), args.base_command),
         '-each', f'tc={args.tc}',
         '-openings', f'file={args.book}', 'format=epd', 'order=random',
         # Colour-reversed pairs, so an opening's advantage cancels
         '-repeat',
-        '-rounds', str(args.rounds), '-games', '2',
-        '-sprt', f'elo0={args.elo0}', f'elo1={args.elo1}',
-        f'alpha={args.alpha}', f'beta={args.beta}', 'model=normalized',
+        '-rounds', str(args.games // 2 if args.games else args.rounds), '-games', '2',
         '-concurrency', str(args.concurrency),
         '-maxmoves', str(MAX_MOVES),
         '-recover',
     ]
+    if not args.games:
+        command += ['-sprt', f'elo0={args.elo0}', f'elo1={args.elo1}',
+                    f'alpha={args.alpha}', f'beta={args.beta}', 'model=normalized']
     if args.pgnout:
         command += ['-pgnout', f'file={args.pgnout}']
 
     print(f'new:      {args.new}\nbaseline: {args.baseline}')
-    print(f'tc {args.tc}, SPRT elo0={args.elo0} elo1={args.elo1} '
-          f'alpha={args.alpha} beta={args.beta}\n')
+    design = (f'{args.games} games' if args.games else
+              f'SPRT elo0={args.elo0} elo1={args.elo1} alpha={args.alpha} beta={args.beta}')
+    print(f'tc {args.tc}, {design}\n')
     sys.exit(subprocess.call(command))
 
 

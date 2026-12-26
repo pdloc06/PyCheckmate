@@ -15,6 +15,14 @@ print([count_positions(from_fen(fen), 2) for _, fen, _, _ in KNOWN_COUNTS])
 DEPTH_2_COUNTS = '[400, 2039, 191, 264, 1486]'
 
 
+SEARCH = """
+from core.engine import Engine, Limits
+from core.position import from_fen
+report = Engine(1).search(from_fen(), Limits(depth=2))
+print(report.nodes, report.score, report.line)
+"""
+
+
 def run(script, **settings):
     """Run Python code with extra environment variables and return its output lines."""
     result = subprocess.run(
@@ -41,3 +49,12 @@ except IndexError:
 def test_perft_as_plain_python():
     script = PERFT + "print(hasattr(is_attacked, 'py_func'))"
     assert run(script, NUMBA_DISABLE_JIT='1') == [DEPTH_2_COUNTS, 'False']
+
+
+def test_search_agrees_in_every_mode():
+    """The second run loads the search from the cache, which can crash on its own."""
+    compiled = run(SEARCH)
+    assert len(compiled) == 1
+    assert run(SEARCH) == compiled
+    assert run(SEARCH, NUMBA_BOUNDSCHECK='1') == compiled
+    assert run(SEARCH, NUMBA_DISABLE_JIT='1') == compiled
