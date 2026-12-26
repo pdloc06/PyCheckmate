@@ -235,3 +235,6 @@ config.json
 *.plist
 .token
 .DS_Store
+
+# Machine code compiled by Numba (core/cache.py)
+.numba_cache/
