@@ -9,7 +9,7 @@ PyCheckmate is a personal **learning project**: a Pygame chess game with a from-
 | Version | State | Where |
 | --- | --- | --- |
 | **v1.0.0** | Finished; the bot and the game run on it | `engine/`, `gui/`, `main.py` (tag `v1.0.0`) |
-| **v2** | Being built: Numba engine core, then a web interface | `core/`, only on branch `claude/project-thread-phqo6w` so far (worktree `../PyCheckmate-v2`) |
+| **v2** | Being built: Numba engine core, then a web interface. Stage 1 (board and moves) is done, stage 2 (a small playable engine) is next | `core/`, tests in `tests/core/` |
 
 **v2 rules.** The plan is `handoff/HANDOFF.md` (local only, never commit it; in a worktree, read it from the main checkout); read it before any v2 work.
 
@@ -74,9 +74,10 @@ uv-managed (`pyproject.toml`, `uv.lock`, `.python-version`); `uv sync` builds `.
 uv run main.py                                              # the game (needs a display)
 SDL_VIDEODRIVER=dummy uv run pytest tests/ -q               # all tests, headless
 uv run pytest tests/test_search.py -q                       # one file
-uv run mypy main.py config.py engine/ gui/ tests/           # types (mypy.ini)
+uv run mypy main.py config.py engine/ gui/ tests/ core/     # types (mypy.ini)
 uv run ruff check .                                         # lint (pyproject.toml)
 uv run --no-project python -m engine.uci                    # UCI REPL
+uv run python -m core.perft                                 # v2: exact move counts + speed
 
 # Measurement
 uv run --no-project python -m engine.tools.bench            # node counts + speed (-p pypy3.11 to compare)
@@ -91,7 +92,7 @@ uv run --no-project -p pypy3.11 python -m engine.tools.build_book  # rebuild boo
 
 On Windows PowerShell, set `$env:SDL_VIDEODRIVER = "dummy"` instead of the prefix.
 
-**Quality gates: run `pytest`, the full `mypy` command and `ruff check .` before finishing any change.** Ruff's rules are pinned in `pyproject.toml`, which gives the reason for each one that is off. Import sorting is off too: engine imports are grouped by hand along the dependency chain.
+**Quality gates: run `pytest`, the full `mypy` command and `ruff check .` before finishing any change.** GitHub runs the same three on every pull request (`.github/workflows/checks.yml`). Ruff's rules are pinned in `pyproject.toml`, which gives the reason for each one that is off. Import sorting is off too: engine imports are grouped by hand along the dependency chain.
 
 **External tools**
 
