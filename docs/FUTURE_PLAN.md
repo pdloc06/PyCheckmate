@@ -1,8 +1,12 @@
-# Future plan
+# Future plan for v1.0.0
 
-What is left to do on this engine if I come back to it. Development stopped on
-2026-08-05 at about 2300 on Stockfish's ruler and about 2180 in Lichess rapid.
-Nothing here needs a rewrite.
+What is left to do on the original engine (`engine/`). It ended on 2026-08-05 at
+about 2300 on Stockfish's ruler and 2187 in Lichess rapid.
+
+New work goes into v2, a rebuild of the engine core
+([why](#the-rewrite-declined-in-august-started-in-december)). This list still
+matters for two reasons: v1.0.0 is the baseline v2 is measured against, and v2
+should not copy its faults.
 
 Two rules apply to every item:
 
@@ -17,7 +21,7 @@ be stale were removed (see the end).
 > [!NOTE]
 > At ~43k nodes/s every node saved turns into depth. Items that stop the search
 > wasting nodes come first, because they are small and the engine is
-> [depth-starved](BUILD_LOG.md).
+> [depth-starved](BUILD_LOG.md#7-the-ceiling).
 
 ---
 
@@ -34,7 +38,8 @@ be stale were removed (see the end).
 | Countermove history + IIR | Never measured alone, so reverted |
 
 A negative result expires when the code it measured changes. The last two could
-be retried, with an SPRT, not with optimism.
+be retried here with an SPRT. In v2, which searches much deeper, the search ideas
+all need a fresh test.
 
 ---
 
@@ -120,11 +125,10 @@ Effort: several days, mostly waiting.
 
 ---
 
-<details>
-<summary><b>Appendix: the rewrite I researched and declined</b></summary>
+## The rewrite: declined in August, started in December
 
 In August 2026 I looked at rebuilding the engine with Numba-compiled bitboards
-and a neural evaluation.
+and a neural evaluation, and said no:
 
 | Engine | NPS | Evaluation | Lichess blitz |
 | --- | --- | --- | --- |
@@ -142,11 +146,22 @@ and a neural evaluation.
   [Hennecke's study](https://hps.vi4io.org/_media/teaching/autumn_term_2024/stud/nthpda/frederick_hennecke.pdf)
   only because that engine used numpy, which PyPy runs through a slow
   compatibility layer.
-- **Verdict:** a compiled NNUE rewrite is a new engine (8–11 weeks, projected
-  2700–2800), and the C++ successor CPyCheckmate already answers the raw-speed
-  question. If it happens, it starts as its own repository.
+- **Cost:** a compiled engine with a neural evaluation was 8–11 weeks of work.
 
-</details>
+On 2026-12-26 a throwaway Numba prototype, with a hand-written evaluation instead
+of a neural one, changed the answer:
+
+| Match | Score |
+| --- | --- |
+| Prototype v v1.0.0, 60 s per side | 40–0 |
+| Prototype held to 30,000 nodes per move v v1.0.0, 0.5 s per move | 38 wins, 1 draw, 1 loss |
+| v1.0.0 with a small search and eval patch v v1.0.0, 60 s per side | 67.5% over 60 games, +127 ±75 Elo |
+
+In the second match v1.0.0 searched about 14,000 to 24,000 nodes per move, so the
+two were close to even on nodes. Better search and evaluation are worth a lot
+without the extra speed, more than the August review assumed. These are small
+samples, run on a cloud machine. The rebuild lives in `core/` in this
+repository, next to `engine/`, which stays.
 
 ## Sources
 

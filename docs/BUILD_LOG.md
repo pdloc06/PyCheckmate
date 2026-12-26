@@ -1,12 +1,12 @@
 # PyCheckmate build log
 
 How the engine was built, what broke, what was measured, and what got thrown
-away. July to August 2026, plus a code audit in December. The [README](../README.md) is the tour; this file is
-the story behind it.
+away. July to August 2026, plus a code audit in December. The
+[README](../README.md) is the tour; this file is the story behind it.
 
 **Where it ended:** about **2300** on Stockfish's `UCI_Elo` ruler and **2187**
-in Lichess rapid (130 rated games). Blitz sits at 2050. Development stopped on
-2026-08-05; what is left is in [FUTURE_PLAN.md](FUTURE_PLAN.md).
+in Lichess rapid (130 rated games). Blitz sits at 2050. Development of
+v1.0.0 stopped on 2026-08-05; what is left is in [FUTURE_PLAN.md](FUTURE_PLAN.md).
 
 > [!NOTE]
 > Most of the time lost in this project went to **measurement mistakes, not
@@ -25,6 +25,7 @@ in Lichess rapid (130 rated games). Blitz sits at 2050. Development stopped on
 7. [The ceiling](#7-the-ceiling)
 8. [Operations](#8-operations)
 9. [Lessons](#9-lessons)
+10. [v2 measurements](#10-v2-measurements)
 
 `search.py` and `board.py` were called `move_finder.py` and `chess_engine.py`
 until 2026-07-20.
@@ -42,6 +43,8 @@ until 2026-07-20.
 | 07-19 to 07-20 | Measurement rebuilt | Casual-games trap found, first calibration (~2133), SPRT harness, auto Stockfish grading, rated play |
 | 07-21 to 07-23 | Phase 1 + tuning | Endgame bundle, Texel fit (+20), king safety (+30), calibration ~2300 |
 | 07-24 to 08-05 | Book and close-out | Own opening book, final ratings, project stopped |
+| December | Audit and polish | Pinned en-passant bug fixed, game records moved, GUI polish, v1.0.0 tagged |
+| 12-26 | v2 decided | Numba prototype beat v1.0.0 40–0, so the engine core gets [rebuilt](FUTURE_PLAN.md#the-rewrite-declined-in-august-started-in-december) |
 
 ---
 
@@ -413,3 +416,27 @@ audit stopped untracked files from marking records `-dirty`.
 | 6 | Measure the ceiling before building | Bitboards, accumulator, pawn hash: all retired by one measurement |
 | 7 | You cannot debug what you cannot see | Two bugs surfaced within an hour of adding `info` lines |
 | 8 | A technique's value depends on its environment | Bitboards are a C win; Python cannot collect it |
+
+---
+
+## 10. v2 measurements
+
+### Move generator on the Mac, 2026-12-26
+
+`core/` at `7d35661`, on a MacBook Air (M2) on AC power. Three runs of
+`python -m core.perft`, every count exact:
+
+| Position | Depth | Million positions per second |
+| --- | --- | --- |
+| Start | 5 | 9.4 to 10.0 |
+| Kiwipete | 4 | 9.3 to 10.0 |
+| Endgame | 6 | 7.3 to 8.7 |
+| Promotions | 5 | 9.1 to 9.6 |
+| Middlegame | 5 | 8.8 to 9.6 |
+
+- The stage 1 target was 5 million. The 3.2 to 3.7 million measured earlier came
+  from a slower cloud machine.
+- On the same Mac, v1.0.0 runs the start position at 1.03 million on PyPy and
+  0.67 million on CPython, so `core/` is about 9 times faster than its best.
+- On 28,370 positions from 150 random games, legal moves matched v1.0.0 with no
+  difference.

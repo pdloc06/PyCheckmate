@@ -1,263 +1,178 @@
-# PyCheckmate as a Lichess Bot
+# PyCheckmate as a Lichess bot
 
-Reference for the deployed bot: how the pieces fit together, how to run and
-stop it, and the operational traps that have already bitten once. The bot
-plays as [@PyCheckmate](https://lichess.org/@/PyCheckmate).
+How the deployed bot works, how to run it, and the traps that have already
+caught it once. It plays as [@PyCheckmate](https://lichess.org/@/PyCheckmate).
+To install it or bring it back after a long gap, start with
+[`deploy/README.md`](../deploy/README.md).
+
+1. [Running it](#running-it)
+2. [How it fits together](#how-it-fits-together)
+3. [The rate-limit trap](#the-rate-limit-trap)
+4. [Game records and version labels](#game-records-and-version-labels)
+5. [Bridge configuration](#bridge-configuration)
+6. [Hosting on a laptop](#hosting-on-a-laptop)
+7. [Testing before going online](#testing-before-going-online)
 
 ---
 
+## Running it
+
+```bash
+bot up         # start the bot and the Stockfish watcher
+bot down       # wait for the game and its analysis, then stop everything
+bot down now   # stop without waiting; forfeits a game in progress
+bot status     # running or stopped, process count, rate-limit lines, log tail
+bot log        # tail -f bot.log
+```
+
+- **Restart once, never in a burst.** Batch config changes into a single
+  `bot down` / `bot up`. Every restart counts against Lichess's rate limit.
+- **Never commit engine changes while it runs.** Each game starts the engine from
+  the working tree, but records carry the revision read at startup.
+- **Only one bot at a time.** `bot up` refuses to start if another
+  `~/Projects/lichess-bot*` clone is running, because two engines distort each
+  other's clocks.
+- **A crashed bot stays down.** Nothing restarts it automatically, on purpose.
+
+`bot` finds the clone through `LICHESS_BOT_DIR` (default
+`~/Projects/lichess-bot`) and keeps its pidfile and `bot.log` there. `bot down`
+waits only on the bot's own engine, which runs as `engine.uci lichess-bot`; the
+GUI's `engine.uci` does not hold it up.
+
 ## How it fits together
 
-Lichess exposes a **Bot API** (a subset of the Board API): a program logs in
-with a personal API token, listens to an event stream over HTTPS long-polling,
-accepts challenges, and posts moves in **UCI coordinate notation** (`e2e4`,
-`e7e8q`). You never implement that protocol by hand. The official
-[`lichess-bot`](https://github.com/lichess-bot-devs/lichess-bot) bridge does all
-of it and talks to your engine over the **UCI protocol** (stdin/stdout text).
+Lichess has a **Bot API**: a program logs in with a token, listens to an event
+stream over HTTPS, accepts challenges and posts moves in UCI notation (`e2e4`,
+`e7e8q`). The [lichess-bot](https://github.com/lichess-bot-devs/lichess-bot)
+bridge does all of that and talks to the engine over stdin/stdout.
 
 ```
-Lichess servers  <—HTTPS/JSON—>  lichess-bot (Python bridge)  <—UCI text—>  engine/uci.py  —>  engine/search.py + engine/eval.py + engine/board.py
+Lichess  <-- HTTPS/JSON -->  lichess-bot  <-- UCI text -->  engine/uci.py  -->  search
 ```
 
-The engine side of that contract is four things, all in `engine/`:
-
-| Piece | Role |
-|---|---|
-| `GameState.from_fen()` / `to_fen()` | positions arrive as FEN |
-| `Move.get_uci_notation()` | moves leave as UCI strings |
-| `Move.from_ai_tuple()` | converts search output to a full move |
-| Zobrist keys + repetition tracking | so the bot neither blunders into nor misses threefold draws |
-
-`engine/uci.py` implements the command set the bridge needs: `uci`, `isready`,
+`engine/uci.py` implements the commands the bridge needs: `uci`, `isready`,
 `ucinewgame`, `position startpos|fen … moves …`, `go depth/movetime/wtime…` and
-`quit`. Drive it by hand to check it:
+`quit`. Try it by hand:
 
 ```
-$ python -m engine.uci
-uci
+$ uv run --no-project python -m engine.uci
 position startpos moves e2e4 e7e5
 go depth 4
-bestmove g1f3
 quit
 ```
 
-## Engine-side features that exist for the bot
+Parts of the engine that exist for the bot:
 
-- **Clock-aware time management.** `handle_go` turns the clock fields
-  (`wtime`/`btime`/`winc`/`binc`) Lichess sends on every `go` into a per-move
-  budget with `clock_move_budget()`, so the timer ends the search instead of a
-  depth cap. Explicit `go depth N` / `go movetime MS` still win. Covered by
-  `tests/test_uci.py`.
-- **Persistent transposition table.** `engine/uci.py` keeps one table for the
-  whole game (`find_best_move(..., tt=...)`), so each move starts from the
-  previous searches. It is cleared on `ucinewgame` and capped at
-  `TT_MAX_ENTRIES`.
-- **PyPy hosting.** The engine is pure stdlib so it can run under PyPy (~1.3x
-  on the search, ~2.3x on move generation, and the JIT stays warm across a
-  game). Never import pygame from `engine/`.
-- **Dead-draw detection.** `_insufficient_material` scores K vs K, a lone minor
-  and KNN vs K as exact draws, so the bridge handles draw offers correctly.
-- **Opening book.** `handle_go` probes `books/book.json` and plays a book move
-  without searching. lichess-bot's own polyglot book is off
-  (`polyglot.enabled: false`), because it answered first and shadowed ours.
+| Part | What it does |
+| --- | --- |
+| Clock budget | `clock_move_budget()` turns `wtime`/`btime`/`winc`/`binc` into time for this move, so the clock ends the search, not a depth cap. `go depth N` and `go movetime MS` still win. |
+| Persistent transposition table | One table for the whole game, cleared on `ucinewgame` and capped at `TT_MAX_ENTRIES`. |
+| Opening book | `handle_go` plays from `books/book.json` without searching, after checking the move is legal. |
+| Dead-draw detection | `_insufficient_material` scores K vs K, a lone minor and KNN vs K as exact draws. |
+| Repetition tracking | Zobrist keys, so the bot sees threefold draws coming. |
+| PyPy | ~1.3x faster search and ~2.3x faster move generation than CPython, and the JIT stays warm across a game. |
 
-## Deployment (macOS / Apple Silicon)
+## The rate-limit trap
 
-The bot only needs outbound HTTPS, so any always-on machine works. This
-deployment runs on a **MacBook Air (M2) that travels**, which drives every
-choice below: the recipe is macOS-native and **manually controlled**. On
-Windows, run the same pieces under WSL. The engine is plain UCI, but `bot`
-and `setup.sh` are POSIX shell.
+**Symptom.** The bot shows online and accepts challenges but never plays. The log
+fills with `RateLimitedError: /api/stream/event is rate-limited`.
 
-### The laptop-sleep problem
+**Cause.** Lichess limits how often a client may open the event stream, and
+answers with HTTP 429 when it happens too often. The only cure is
+[a full minute of silence](https://lichess.org/page/api-tips). Restart bursts
+trip it, but the bad case was **orphaned child processes**: lichess-bot watches
+the stream from a `multiprocessing.Process`, and if the main process is killed
+uncleanly that child survives and reconnects forever. Six orphans once kept the
+penalty alive for 16 hours while every fresh start got a 429 within seconds.
 
-lichess-bot reconnects through network drops, so the real risk is **sleep**.
-Screen saver, display sleep and screen lock are harmless: background processes
-keep running and the connection stays up. Only *full system sleep* suspends
-the process and drops the game, which then flags or aborts.
+**What protects against it now**
 
-`caffeinate -s` fixes it: it asserts "don't system-sleep" **only while the
-wrapped process runs**, and **only on AC power**. So keep the Mac plugged in;
-the lid may stay open and the screen is free to sleep. Unlike
-`sudo pmset -c disablesleep 1`, it changes no global setting you would have to
-remember to undo.
+- `bot down` kills every process running the clone's `.venv`, not only the main
+  pid.
+- `bot up` runs the same sweep if it finds strays, then waits 60 seconds.
+- `deploy/rate-limit.patch` makes the bridge sleep out the whole cooldown and
+  reconnect once.
 
-### The `bot` control script
+**If `bot status` still shows rate-limit lines two minutes after a start**
 
-Deployment used to be a launchd LaunchAgent (`RunAtLoad` + `KeepAlive`), and
-that design fought the way this bot is actually hosted. Auto-start at login
-opened the event stream on whatever Wi-Fi the laptop had joined, and
-`KeepAlive` relaunched a crashing bot in a tight loop, and each relaunch
-re-opened the stream, which is exactly what the rate limiter punishes. A plain
-script replaced launchd.
+1. Run `bot down`.
+2. Check that `ps aux | grep "lichess-bot/.venv"` shows no leftover process.
+3. Wait a couple of minutes, then run `bot up` once.
 
-`bot` in this repo is that script. It finds the clone through
-`LICHESS_BOT_DIR` (default `~/Projects/lichess-bot`), so link it onto
-your PATH from here:
+## Game records and version labels
 
-```
-ln -sf "$PWD/bot" ~/.local/bin/bot
-```
+All bot data lives in `~/.local/share/pycheckmate/`, outside both repositories.
 
-Four subcommands, pidfile-based (`bot.pid`), all logging to `bot.log`:
+| File | Written by |
+| --- | --- |
+| `game_records/*.pgn` | lichess-bot, one per game, through a symlink in the clone |
+| `game_analysis.jsonl` | `engine/tools/sf_watch.py`, which grades each finished game with Stockfish before the next one starts |
+| `version_cuts.json` | `sf_watch`, when each engine version was first deployed |
 
-```
-bot up       # start (wrapped in caffeinate -s) plus the Stockfish watcher
-bot down     # wait for the game and its analysis, stop, sweep the bot's venv
-bot status   # running/stopped, process count, recent rate-limit lines, log tail
-bot log      # tail -f bot.log
-```
+`sf_watch` labels every record with the git revision read at startup. **Never
+average results across two labels.** The label ends in `-dirty` when tracked
+files under `engine/` or `books/` have uncommitted edits; untracked files and
+docs do not count.
 
-`bot down` waits only on the bot's own engine, which runs as
-`engine.uci lichess-bot`. The GUI's `engine.uci` doesn't hold it up.
+**Pinning a label.** A commit that touches only docs or `engine/tools/` moves
+HEAD without changing the engine, and would split one run into two labels. Pin
+the old one:
 
-`bot up` wraps the bot in `caffeinate -s` via `nohup`, so it survives closing
-the terminal. There is deliberately **no auto-restart**: a crashed bot stays
-down until you say otherwise, which is what keeps the rate limiter happy.
-Stopping is the whole cleanup: `caffeinate` dies with the bot and the Mac
-resumes normal sleep.
-
-### Log rotation
-
-`run.sh` passes `-v`, which puts lichess-bot at DEBUG level. At that level it
-echoes **every UCI `info` line the engine emits** (one per deepening
-iteration, per move, per game), plus the full move list of every `position`
-command, all wrapped in ANSI colour codes. That verbosity is worth having:
-those `info` lines exist because two bugs stayed invisible for weeks without
-them (see `docs/BUILD_LOG.md`, "you cannot debug what you cannot see"). But
-`bot up` appends and nothing else truncates, so the file reaches **129 MB
-across 992,245 lines** faster than the growth rate suggests.
-
-`bot up` therefore rotates it: over 50 MB, `bot.log` moves to `bot.log.1`
-before the bot starts, keeping exactly one generation. Two files, bounded
-total, and the last run is still there to read when something goes wrong.
-Turning off `-v` would also work, but it trades the ability to debug a live
-bot for disk space that costs nothing.
-
-### Pinning the version a run is recorded under
-
-`sf_watch` normally stamps each game with the current git rev, and a new rev
-starts a new measurement set. That is right when the engine changed and wrong
-when it did not. Committing docs, or anything under `engine/tools/`, moves HEAD
-without altering a line the engine executes, so restarting the bot after one
-would split a single run into two labels that cannot be averaged (see
-"never average across `engine_version`" in `CLAUDE.md`).
-
-```
+```bash
 BOT_ENGINE_VERSION=fd9ebc0 bot up
 ```
 
-`bot up` writes the pin to `engine_version` beside the pidfile so `bot down`
-resolves the same cut days later; unset, it removes the file and the stamp goes
-back to HEAD. Only pin when `git diff <pinned-rev> HEAD -- engine/` shows
-nothing outside `engine/tools/`. If the engine itself changed, the new label is
-correct, and a stale pin would file new games under the old engine: the exact
-error the label exists to prevent.
+Do this only when `git diff <pinned-rev> HEAD -- engine/` shows nothing outside
+`engine/tools/`. Otherwise new games get filed under the old engine. `bot up`
+remembers the pin for `bot down`, and starting without it goes back to HEAD.
 
-The stamp gets `-dirty` only when tracked files under `engine/` or `books/`
-have uncommitted edits. Untracked files and docs don't count.
-
-The critical part is the **sweep** in `bot down` (and, as a precaution, in
-`bot up`): it `pkill`s everything running the clone's `.venv` python, not only
-the main pid. The next section explains why.
-
-## The rate-limit trap: orphaned children, not restarts
-
-Lichess protects `/api/stream/event` (the connection the bot holds open for
-challenges and game events) with an **anti-polling rate limit**. Open it too
-often in a short window and Lichess returns 429s; per the
-[official API tips](https://lichess.org/page/api-tips) the only cure is to wait
-a full minute before touching the API again. Symptoms: the bot shows online but
-"accepts challenges without playing" (the stream is down exactly when a game
-needs its first move), and the log fills with
-`RateLimitedError: /api/stream/event is rate-limited`.
-
-Restart bursts were blamed first. The cause was **orphaned child
-processes**. lichess-bot runs its event-stream watcher (`watch_control_stream`)
-as a `multiprocessing.Process`. Kill the main process without a clean shutdown
-and that child survives, reparented to PID 1 where you won't see it unless
-you look, with its reconnect loop re-opening `/api/stream/event` *forever*.
-From Lichess's side the token never went quiet, so the 429 penalty renewed no
-matter how long the human waited. Worst case seen: six orphans hitting the API
-for 16 hours while every fresh start got 429s within seconds.
-
-Diagnose with:
-
-```
-ps aux | grep "lichess-bot/.venv"
-```
-
-That is why `bot down`'s sweep kills **every** process from the clone's
-`.venv`, not just the pidfile pid. It is also why `bot up` runs the same sweep
-first if it finds strays, then waits 60 s to honor the official cooldown.
-
-Two smaller mitigations live in the lichess-bot clone as local patches:
-
-- `watch_control_stream` catches `RateLimitedError` and sleeps out the *whole*
-  remaining cooldown instead of retrying every second: one reconnect per
-  cooldown instead of sixty tracebacks a minute in the log.
-- `handle_challenge` applies exponential backoff (60 s → 600 s cap) to 429s on
-  the challenge endpoint.
-
-**Day-to-day rule:** batch config changes and spend exactly **one**
-`bot down` / `bot up` cycle on them, never a burst, because every stream
-re-open counts against the anti-polling window. If `bot status` shows rate-limit
-lines two minutes after a start, run `bot down`, confirm with `bot status` that
-**zero** processes remain, wait a couple of minutes, and `bot up` once.
+To learn from the games, skim the losses and turn blunders into regression tests
+with `GameState.from_fen`.
 
 ## Bridge configuration
 
-The source of truth is `deploy/config.yml` in this repo; `deploy/setup.sh`
-copies it into the clone, so edit it here. The token is never in the config:
-`run.sh` reads it from the clone's `.token`. Current shape:
+The source of truth is [`deploy/config.yml`](../deploy/config.yml). Edit it there
+and run `./deploy/setup.sh` to copy it into the clone. The API token is never in
+the config: the clone's `run.sh` reads it from `.token`.
 
-- **Accepts casual challenges only**, standard variant,
-  `blitz`/`rapid`/`classical`. The bot's own matchmaking challenges are
-  **rated** (`challenge_mode: rated`, opponents 1800–2500), so its rating
-  means something.
-- **Bullet is off on purpose**: 1 s `move_overhead` plus Python and API latency
-  makes flagging a real risk. Blitz is safe, because `clock_move_budget()`
-  scales the per-move budget to the clock.
-- **Matchmaking on** (`allow_matchmaking: true`): the bridge pulls the live
-  online-bot list from `/api/bot/online`, filters by rating and variant, and
-  after `challenge_timeout` idle minutes challenges one at random, with a time
-  control drawn from `challenge_initial_time` / `challenge_increment`
-  (currently 300 s or 600 s, with a 0 s or 2 s increment). `accept_bot: true` lets bots
-  challenge back.
+| Setting | Value | Why |
+| --- | --- | --- |
+| Incoming challenges | Casual only; standard; blitz, rapid, classical | Only the bot's own challenges count toward its rating |
+| Outgoing challenges | `challenge_mode: rated`, opponents 1800–2500 | Casual games never move the rating, which once led to [42 losses in 43 games](BUILD_LOG.md#losing-42-of-43-games-was-a-config-line) |
+| Time controls sent | 5 or 10 minutes, with a 0 or 2 second increment | Matches the accepted ones |
+| Bullet | Off | 1 s of `move_overhead` plus Python and network delay risks losing on time |
+| `accept_bot` | `true` | Other bots can challenge back |
+| `polyglot.enabled` | `false` | The bridge's book would [hide the engine's own](BUILD_LOG.md#the-book-that-never-played) |
+| `ponder` | `false` | The adapter does not support it |
+| `challenge_timeout` | 2 minutes | See below |
 
-  **`challenge_timeout` is 2, lowered from 5 on 2026-07-22.** The old value
-  left the machine idle for most of the gap between games: measured across 101
-  games, the median game ran 13.2 min and the median idle gap 6.2 min, a 55%
-  duty cycle. The floor is set by `sf_watch`, which grades each finished game
-  with Stockfish in that gap. Game end to analysis done measured 0.42–1.42
-  min, median 0.69, and `sf_watch` only checks `bot_is_playing()` *before* it
-  picks up a game, so an analysis already in flight is not interrupted. At
-  `challenge_timeout: 1` the next challenge would fire while Stockfish still
-  held the CPU in 2% of games, putting a full-strength analysis inside a live
-  rated game and corrupting the very records the run exists to produce. At 2
-  that is zero, with 0.58 min of headroom. lichess-bot clamps this to a minimum
-  of 1 anyway (`lib/config.py`), so lower would need patching the bridge.
-- `ponder: false`; `uci_options` commented out (the adapter declares none).
+**Why `challenge_timeout` is 2.** At 5, the bot sat idle for 45% of a 101-game
+run. The limit is `sf_watch`: it needs 0.42 to 1.42 minutes to grade a game and
+does not stop once started. At 1, Stockfish would still be using the CPU when 2%
+of the games began. At 2, none overlap.
 
-## Testing pipeline
+## Hosting on a laptop
 
-Before anything goes online:
+The bot needs only outbound HTTPS. This one runs on a MacBook Air (M2) that
+travels, and that shaped three choices:
 
-1. `uv run pytest tests/ -q`: engine correctness (perft, Zobrist, search sanity).
-2. `uv run --no-project python -m engine.tools.selfplay`: spawns two `engine.uci`
-   processes and plays 20 full games refereed by a `GameState`, exiting non-zero
-   on any illegal move or crash. This is the integration coverage perft can't
-   give: UCI round-trip, search, make/unmake and game-end detection over
-   complete games.
-3. `lichess-bot` in casual-only mode against your own human account.
-4. Only then open the challenge gate to the public and to rated games.
+- **Sleep.** The bridge survives network drops, but full system sleep suspends it
+  and loses the game. `bot up` wraps it in `caffeinate -s`, which blocks system
+  sleep only while the bot runs and only **on AC power**. Keep the Mac plugged
+  in. Display sleep and screen lock are harmless.
+- **No launchd.** An earlier LaunchAgent started the bot on whatever Wi-Fi the
+  laptop had joined and relaunched it in a tight loop when it crashed, which
+  tripped the rate limit. The `bot` script replaced it.
+- **Log rotation.** `run.sh` logs at debug level, including every UCI `info` line,
+  because [two bugs stayed invisible without them](BUILD_LOG.md#an-engine-nobody-could-see).
+  That once reached 129 MB, so `bot up` moves a `bot.log` over 50 MB to
+  `bot.log.1` and keeps one old copy.
 
-## Learning from the games
+## Testing before going online
 
-lichess-bot writes one PGN per game to `game_records/` in the clone, which
-`deploy/setup.sh` links to `~/.local/share/pycheckmate/game_records/`. All the
-bot's data lives in that one folder, outside both repos. Skim losses for
-blunders and feed concrete positions back into `tests/` as regression FENs via
-`GameState.from_fen`. `engine/analysis.py` grades a whole game
-(`blunder`/`mistake`/`missed_win`/…), which makes those PGNs a labelled dataset
-rather than just a pile of games.
+1. `uv run pytest tests/ -q`: rules, hashing and search sanity.
+2. `uv run --no-project python -m engine.tools.selfplay`: 20 full games between
+   two engine processes. It exits non-zero on any illegal move or crash, and
+   covers the UCI round trip that perft cannot.
+3. Casual games against your own Lichess account.
+4. Rated games.
