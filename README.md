@@ -13,7 +13,7 @@ records every mistake along the way.
 ![Python](https://img.shields.io/badge/python-3.14-3776ab?style=flat-square)
 ![Engine dependencies](https://img.shields.io/badge/engine%20dependencies-0-1baf7a?style=flat-square)
 ![Runtime](https://img.shields.io/badge/runs%20on-CPython%20or%20PyPy-4a3aa7?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-169%20passing-1baf7a?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-171%20passing-1baf7a?style=flat-square)
 ![mypy](https://img.shields.io/badge/mypy-checked-2a78d6?style=flat-square)
 ![ruff](https://img.shields.io/badge/ruff-clean-d7ff64?style=flat-square)
 
@@ -35,8 +35,9 @@ positions per second on PyPy, where a C engine does millions. The
 [build log](docs/BUILD_LOG.md#7-the-ceiling) has the four checks behind that.
 
 > [!NOTE]
-> Development stopped on 2026-08-05. The bot still works and can be brought
-> back online. Ideas for later are in [FUTURE_PLAN.md](docs/FUTURE_PLAN.md).
+> This is v1.0.0, finished on 2026-08-05. The bot still works and can be brought
+> back online. A v2 is in progress on its own branch: a faster engine core
+> compiled with Numba, then a web interface.
 
 ## Quickstart
 
@@ -79,7 +80,7 @@ Any Python 3.10+ works: `uv sync --no-managed-python -p 3.13`.
 | --- | --- |
 | **Play** | Against the engine or a friend. Full rules, promotion picker, clocks. |
 | **Review** | After a game: eval bar, grades from brilliant to blunder, best-move arrow, accuracy per player. |
-| **Analyse** | Paste a FEN or PGN from the menu to review any game. |
+| **Analyze** | Paste a FEN or PGN from the menu to review any game. |
 | **Explore** | Play a different move mid-review and the analysis follows the side line. |
 | **Bot** | The engine speaks UCI, so it runs on Lichess. Setup: [`deploy/`](deploy/README.md). |
 
@@ -176,7 +177,7 @@ The first three gate every change. Contributor notes are in
 | `engine/uci.py`, `uci_client.py` | The engine as a process, and the GUI's side of it |
 | `engine/tools/` | Measurement: bench, sprt, calibrate, sf_watch, tune, build_book |
 | `deploy/`, `bot` | Lichess bot setup and control |
-| `docs/` | [Build log](docs/BUILD_LOG.md), [bot manual](docs/LICHESS_BOT.md), [future plan](docs/FUTURE_PLAN.md) |
+| `docs/` | [Build log](docs/BUILD_LOG.md), [bot manual](docs/LICHESS_BOT.md), [open work on v1.0.0](docs/FUTURE_PLAN.md) |
 
 ## Credits
 
